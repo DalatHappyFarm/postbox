@@ -6,12 +6,12 @@ import { setup } from "./helpers.ts";
 const TG = { TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_CHAT_ID: "42" };
 
 describe("letter messages", () => {
-  const l = { id: 24, project_name: "Scar", kind: "bug", text: "Nút Lưu không chạy", screen: "/bao-cao", platform: "web", marks: 0 };
+  const l = { id: 24, project_name: "Shop", kind: "bug", text: "Nút Lưu không chạy", screen: "/bao-cao", platform: "web", marks: 0 };
   it("name the mailbox, the letter, where it came from, the count line and how to decide by replying", () => {
     expect(letterText(l, "3 unread letters in this mailbox", "https://pb.test", true).split("\n")).toEqual([
-      "📬 Scar: new letter #24", "Bug · /bao-cao · web", "", "Nút Lưu không chạy", "", "3 unread letters in this mailbox",
+      "📬 Shop: new letter #24", "Bug · /bao-cao · web", "", "Nút Lưu không chạy", "", "3 unread letters in this mailbox",
       "Reply to this message with what the agent should do: the letter goes to Ready with your words as the decision."]);
-    expect(letterText(l, "x", "https://pb.test", false).split("\n")[0]).toBe("📬 Scar: letter #24");
+    expect(letterText(l, "x", "https://pb.test", false).split("\n")[0]).toBe("📬 Shop: letter #24");
     const long = letterText({ ...l, kind: "idea", text: "x".repeat(2000), screen: null, platform: null }, "", "https://pb.test", true).split("\n");
     expect(long[1]).toBe("Idea");
     expect(long[3]).toHaveLength(1500);

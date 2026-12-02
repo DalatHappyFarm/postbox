@@ -1,5 +1,10 @@
 # Web widget: spec (2026-11-11)
 
+The design spec of the web widget: how it installs, looks, captures and records, and why.
+For the user guide, see [Web widget](../web-widget.md).
+
+[Back to the README](../../README.md) · [All docs](../README.md)
+
 Goal: a tester on any website the owner builds sends a note with a screenshot of exactly what they see, without leaving the page, and the letter carries enough context (page, browser, viewport) that the owner and a coding agent do not have to ask back.
 Installing it on a new site takes one command and one pasted line.
 

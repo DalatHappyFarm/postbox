@@ -38,5 +38,6 @@ postbox note 42 "reproduced on iOS 19"           # the agent's note; the owner's
 postbox done 42 --note "fixed in build 78"       # Done, and the note says what changed and how it was checked
 ```
 
-`--json` shapes are documented in `docs/agent-guide.md` of the repository.
+The loop for a coding agent, the brief format and the `--json` shapes are in the [agent guide](https://github.com/DalatHappyFarm/postbox/blob/main/docs/agent-guide.md).
+All commands are also in the [CLI doc](https://github.com/DalatHappyFarm/postbox/blob/main/docs/cli.md).
 

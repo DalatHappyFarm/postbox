@@ -123,9 +123,9 @@ describe("dashboard helpers", () => {
     expect([wideShot({ platform: "web", device: "Chrome 156 · 1440x683 @2x" }), wideShot({ platform: "web", device: "Safari 18 · 390x844 @3x" }), wideShot({ platform: "ios", device: "iPhone 15" }), wideShot({ platform: "web", device: "Chrome 1 · 1000x900" })])
       .toEqual([true, false, false, false]);
     const now = Date.parse("2026-11-12T12:00:00Z");
-    const web = { url: "https://www.sogilamdo.vn/", screen: "/", device: "Chrome 156 · 1440x683 @2x", os: "macOS", platform: "web", locale: "vi-VN", build: "b06f7de", created_at: "2026-11-12T10:00:00Z" };
-    expect(contextRows(web, now).map((r) => [r.k, r.v])).toEqual([["Page", "www.sogilamdo.vn"], ["Device", "Chrome 156 · 1440x683 @2x · macOS · vi-VN"], ["Build", "b06f7de"], ["Received", "2 h ago"]]);
-    expect(contextRows(web, now)[0].href).toBe("https://www.sogilamdo.vn/");
+    const web = { url: "https://www.example.com/", screen: "/", device: "Chrome 156 · 1440x683 @2x", os: "macOS", platform: "web", locale: "vi-VN", build: "b06f7de", created_at: "2026-11-12T10:00:00Z" };
+    expect(contextRows(web, now).map((r) => [r.k, r.v])).toEqual([["Page", "www.example.com"], ["Device", "Chrome 156 · 1440x683 @2x · macOS · vi-VN"], ["Build", "b06f7de"], ["Received", "2 h ago"]]);
+    expect(contextRows(web, now)[0].href).toBe("https://www.example.com/");
     expect(contextRows({ ...web, url: "https://shop.vn/orders/9?x=1", screen: "Checkout" }, now)[0].v).toBe("shop.vn/orders/9?x=1 · Checkout");
     const app = { screen: "(onboarding)/how", device: "iPhone 13", os: "26.6.1", platform: "ios", locale: "en-VN", app_version: "1.0.0", build: "2", created_at: "2026-11-12T11:59:30Z" };
     expect(contextRows(app, now).map((r) => [r.k, r.v])).toEqual([["Screen", "(onboarding)/how"], ["Device", "iPhone 13 · iOS 26.6.1 · en-VN"], ["Build", "1.0.0 (2)"], ["Received", "just now"]]);

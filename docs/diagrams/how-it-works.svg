@@ -1,0 +1,255 @@
+<!-- Hand-written SVG: this file is its own source, edit it directly. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 880 544" width="880" height="544" role="img" aria-label="How Postbox works in three steps. One: a tester marks the problem on a web page with the Postbox feedback button, a short note and numbered red frames. Two: you decide in the dashboard, or from Telegram, and press Ready for agent. Three: your coding agent claims the letter with the postbox command, reads the brief, fixes the problem and closes the letter with a note. A letter goes Unread, Ready, In progress, Done. Self-hosted on Cloudflare Pages, Postgres and R2.">
+<title>How Postbox works in three steps. One: a tester marks the problem on a web page with the Postbox feedback button, a short note and numbered red frames. Two: you decide in the dashboard, or from Telegram, and press Ready for agent. Three: your coding agent claims the letter with the postbox command, reads the brief, fixes the problem and closes the letter with a note. A letter goes Unread, Ready, In progress, Done. Self-hosted on Cloudflare Pages, Postgres and R2.</title>
+<style>
+  svg { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .b { font-weight: 600; }
+  .bg { fill: #F8F8F8; }
+  .surf { fill: #FFFFFF; }
+  .sunk { fill: #F1F1EF; }
+  .ln { stroke: #E5E5E3; }
+  .ln2 { stroke: #C4C5C9; }
+  .ink { fill: #1F1F21; }
+  .t2 { fill: #505258; }
+  .mu { fill: #62656D; }
+  .bar { fill: #E3E4E7; }
+  .tan { fill: #E9D3B6; }
+  .host { fill: #2E5E4E; }
+  .brand { fill: #1868DB; }
+  .onb { fill: #FFFFFF; }
+  .wh { fill: #FFFFFF; }
+  .fab { fill: #1F1F21; }
+  .fabi { stroke: #FFFFFF; }
+  .gl { stroke: #9A9DA4; }
+  .red { stroke: #E5484D; }
+  .redf { fill: #E5484D; }
+  .ring { stroke: #FFFFFF; }
+  .p-new { fill: #CFE1FD; stroke: #357DE8; }
+  .p-new-t { fill: #123263; }
+  .p-ready { fill: #D3F1A7; stroke: #5B7F24; }
+  .p-ready-t { fill: #37471F; }
+  .p-doing { fill: #FCE4A6; stroke: #C8894A; }
+  .p-doing-t { fill: #693200; }
+  .p-done { fill: #EBEBE9; stroke: #8C8F97; }
+  .p-done-t { fill: #292A2E; }
+  .term { fill: #1F1F21; stroke: #1F1F21; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #1F1F21; }
+    .surf { fill: #242528; }
+    .sunk { fill: #2B2C2F; }
+    .ln { stroke: #34363A; }
+    .ln2 { stroke: #5A5D63; }
+    .ink { fill: #E4E5E8; }
+    .t2 { fill: #B6B8BC; }
+    .mu { fill: #9FA2A8; }
+    .bar { fill: #3A3C40; }
+    .tan { fill: #6B5236; }
+    .host { fill: #3F7A64; }
+    .brand { fill: #669DF1; }
+    .onb { fill: #1F1F21; }
+    .fab { fill: #F2F2F3; }
+    .fabi { stroke: #1F1F21; }
+    .gl { stroke: #7E8188; }
+    .p-new { fill: #123263; stroke: #4688EC; }
+    .p-new-t { fill: #CFE1FD; }
+    .p-ready { fill: #37471F; stroke: #82B536; }
+    .p-ready-t { fill: #D3F1A7; }
+    .p-doing { fill: #693200; stroke: #C8894A; }
+    .p-doing-t { fill: #FCE4A6; }
+    .p-done { fill: #2F3033; stroke: #7E8188; }
+    .p-done-t { fill: #CECFD2; }
+    .term { fill: #141415; stroke: #34363A; }
+  }
+  .fr { fill: #E5484D; fill-opacity: .1; stroke: #E5484D; stroke-width: 2; }
+  .s1 { stroke-width: 1; }
+  .nf { fill: none; }
+  .sh { fill: #000000; fill-opacity: .07; }
+  .pr { fill: #82B536; }
+  .cm { fill: #E4E5E8; }
+  .hd { fill: #8FB8F6; }
+  .bd { fill: #B6B8BC; }
+  .er { fill: #FD9891; }
+</style>
+<defs>
+  <clipPath id="win"><rect width="264" height="356" rx="12"/></clipPath>
+  <clipPath id="thumb"><rect width="236" height="122" rx="8"/></clipPath>
+  <symbol id="wm" viewBox="0 0 336.53 78"><path class="ink" d="M0 78L0 16.58L16.66 16.58L16.66 22.88C18.29 20.9 20.22 19.18 22.44 17.72C24.66 16.25 27.52 15.52 31.03 15.52C33.83 15.52 36.52 16.09 39.08 17.23C41.65 18.37 43.88 19.99 45.78 22.09C47.69 24.2 49.21 26.77 50.34 29.81C51.49 32.84 52.06 36.26 52.06 40.06L52.06 40.23C52.06 44.09 51.49 47.55 50.34 50.62C49.21 53.69 47.69 56.29 45.78 58.42C43.88 60.56 41.66 62.2 39.12 63.33C36.58 64.46 33.91 65.03 31.11 65.03C27.55 65.03 24.62 64.35 22.34 62.98C20.07 61.61 18.18 60.02 16.66 58.2L16.66 78ZM26.03 51.09C28.72 51.09 31.01 50.09 32.91 48.08C34.81 46.06 35.77 43.48 35.77 40.33L35.77 40.14C35.77 36.98 34.81 34.4 32.91 32.39C31.01 30.37 28.72 29.36 26.03 29.36C23.34 29.36 21.05 30.37 19.14 32.39C17.24 34.4 16.3 36.98 16.3 40.14L16.3 40.33C16.3 43.48 17.24 46.06 19.14 48.08C21.05 50.09 23.34 51.09 26.03 51.09ZM26.03 51.09M79.06 65.12C75.32 65.12 71.84 64.47 68.62 63.16C65.41 61.84 62.67 60.08 60.39 57.86C58.12 55.63 56.32 53.02 55 50.02C53.69 47.01 53.03 43.84 53.03 40.5L53.03 40.33C53.03 37 53.69 33.81 55 30.78C56.32 27.74 58.13 25.09 60.44 22.84C62.75 20.59 65.51 18.81 68.72 17.5C71.94 16.18 75.44 15.52 79.23 15.52C83.03 15.52 86.52 16.18 89.7 17.5C92.89 18.81 95.63 20.58 97.94 22.8C100.25 25.02 102.06 27.63 103.37 30.64C104.69 33.65 105.36 36.82 105.36 40.14L105.36 40.33C105.36 43.65 104.69 46.84 103.37 49.88C102.06 52.92 100.25 55.56 97.94 57.81C95.63 60.06 92.86 61.84 89.62 63.16C86.38 64.47 82.86 65.12 79.06 65.12ZM79.23 51.02C82.21 51.02 84.62 49.98 86.47 47.91C88.31 45.84 89.23 43.37 89.23 40.5L89.23 40.33C89.23 37.4 88.27 34.88 86.34 32.75C84.41 30.62 81.99 29.55 79.06 29.55C76.08 29.55 73.69 30.6 71.87 32.7C70.06 34.81 69.16 37.29 69.16 40.14L69.16 40.33C69.16 43.18 70.1 45.68 72 47.81C73.91 49.95 76.32 51.02 79.23 51.02ZM79.23 51.02M126.84 65.03C122.87 65.03 118.95 64.43 115.09 63.23C111.23 62.04 107.7 60.27 104.5 57.94L110.71 47.95C113.4 49.76 116.16 51.11 119 52.02C121.83 52.92 124.47 53.38 126.93 53.38C128.39 53.38 129.47 53.16 130.17 52.72C130.86 52.28 131.21 51.66 131.21 50.84L131.21 50.66C131.21 49.73 130.56 48.99 129.25 48.44C127.93 47.88 126.02 47.25 123.51 46.55C121.17 45.96 118.97 45.28 116.93 44.48C114.89 43.7 113.11 42.75 111.59 41.64C110.07 40.53 108.87 39.14 108 37.47C107.12 35.8 106.68 33.8 106.68 31.47L106.68 31.3C106.68 28.79 107.16 26.55 108.12 24.59C109.09 22.64 110.41 21 112.07 19.69C113.74 18.37 115.74 17.36 118.07 16.66C120.41 15.96 122.95 15.61 125.7 15.61C129.14 15.61 132.59 16.09 136.04 17.06C139.49 18.02 142.56 19.38 145.25 21.12L139.54 31.64C137.09 30.25 134.61 29.15 132.09 28.36C129.58 27.57 127.39 27.17 125.53 27.17C124.23 27.17 123.26 27.39 122.62 27.83C121.98 28.27 121.67 28.84 121.67 29.55L121.67 29.72C121.67 30.66 122.34 31.4 123.68 31.95C125.03 32.51 126.92 33.16 129.39 33.92C131.72 34.57 133.91 35.29 135.95 36.08C138 36.86 139.78 37.82 141.29 38.97C142.81 40.11 144.01 41.49 144.89 43.12C145.77 44.76 146.21 46.72 146.21 49L146.21 49.17C146.21 54.37 144.42 58.31 140.85 61C137.29 63.69 132.62 65.03 126.84 65.03ZM126.84 65.03M167.52 64.95C162.55 64.95 158.66 63.74 155.86 61.31C153.06 58.89 151.66 54.87 151.66 49.27L151.66 29.89L146.05 29.89L146.05 16.58L151.66 16.58L151.66 4.56L168.22 4.56L168.22 16.58L179.27 16.58L179.27 29.89L168.22 29.89L168.22 46.02C168.22 47.65 168.6 48.85 169.36 49.61C170.12 50.37 171.26 50.75 172.78 50.75C173.88 50.75 174.96 50.61 176.02 50.31C177.07 50.02 178.09 49.64 179.08 49.17L179.08 62.14C177.62 62.96 175.91 63.64 173.95 64.16C171.99 64.69 169.85 64.95 167.52 64.95ZM167.52 64.95M213.19 65.03C209.62 65.03 206.7 64.35 204.42 62.98C202.15 61.61 200.25 60.02 198.73 58.2L198.73 63.98L182.08 63.98L182.08 0L198.73 0L198.73 22.88C200.37 20.9 202.3 19.18 204.51 17.72C206.73 16.25 209.6 15.52 213.11 15.52C215.91 15.52 218.59 16.09 221.16 17.23C223.73 18.37 225.96 19.99 227.86 22.09C229.76 24.2 231.28 26.77 232.42 29.81C233.57 32.84 234.14 36.26 234.14 40.06L234.14 40.23C234.14 44.09 233.57 47.55 232.42 50.62C231.28 53.69 229.76 56.29 227.86 58.42C225.96 60.56 223.74 62.2 221.2 63.33C218.66 64.46 215.99 65.03 213.19 65.03ZM208.11 51.09C210.8 51.09 213.09 50.09 214.98 48.08C216.89 46.06 217.84 43.48 217.84 40.33L217.84 40.14C217.84 36.98 216.89 34.4 214.98 32.39C213.09 30.37 210.8 29.36 208.11 29.36C205.42 29.36 203.12 30.37 201.22 32.39C199.32 34.4 198.37 36.98 198.37 40.14L198.37 40.33C198.37 43.48 199.32 46.06 201.22 48.08C203.12 50.09 205.42 51.09 208.11 51.09ZM208.11 51.09M261.14 65.12C257.4 65.12 253.92 64.47 250.7 63.16C247.49 61.84 244.75 60.08 242.47 57.86C240.19 55.63 238.4 53.02 237.08 50.02C235.76 47.01 235.11 43.84 235.11 40.5L235.11 40.33C235.11 37 235.76 33.81 237.08 30.78C238.4 27.74 240.21 25.09 242.51 22.84C244.83 20.59 247.58 18.81 250.79 17.5C254.01 16.18 257.52 15.52 261.31 15.52C265.11 15.52 268.6 16.18 271.78 17.5C274.97 18.81 277.71 20.58 280.01 22.8C282.33 25.02 284.14 27.63 285.45 30.64C286.77 33.65 287.44 36.82 287.44 40.14L287.44 40.33C287.44 43.65 286.77 46.84 285.45 49.88C284.14 52.92 282.33 55.56 280.01 57.81C277.71 60.06 274.94 61.84 271.7 63.16C268.46 64.47 264.94 65.12 261.14 65.12ZM261.31 51.02C264.29 51.02 266.7 49.98 268.54 47.91C270.39 45.84 271.31 43.37 271.31 40.5L271.31 40.33C271.31 37.4 270.35 34.88 268.42 32.75C266.49 30.62 264.06 29.55 261.14 29.55C258.16 29.55 255.76 30.6 253.95 32.7C252.14 34.81 251.23 37.29 251.23 40.14L251.23 40.33C251.23 43.18 252.18 45.68 254.08 47.81C255.98 49.95 258.39 51.02 261.31 51.02ZM261.31 51.02M304.54 16.58L311.54 28.41L318.65 16.58L336.17 16.58L320.57 39.97L336.53 63.98L318.65 63.98L311.28 51.62L303.84 63.98L286.31 63.98L302.26 40.14L286.65 16.58ZM304.54 16.58"/></symbol>
+  <!-- the tester's page, in window coordinates (264 wide, below a 26 px browser bar); the screenshot in step 2 reuses it -->
+  <g id="shop">
+    <rect class="host" x="14" y="32" width="12" height="12" rx="3"/>
+    <rect class="bar" x="32" y="36" width="34" height="5" rx="2.5"/>
+    <rect class="bar" x="146" y="36" width="24" height="5" rx="2.5"/>
+    <rect class="bar" x="180" y="36" width="24" height="5" rx="2.5"/>
+    <rect class="bar" x="214" y="36" width="24" height="5" rx="2.5"/>
+    <line class="ln" x1="0" y1="50" x2="264" y2="50"/>
+    <text class="b ink" x="14" y="70" font-size="13">Your cart</text>
+    <rect class="tan" x="14" y="78" width="20" height="20" rx="5"/>
+    <text class="t2" x="44" y="92" font-size="11">Sneakers</text>
+    <text class="t2" x="250" y="92" font-size="11" text-anchor="end">$89</text>
+    <text class="mu" x="14" y="114" font-size="11">Total</text>
+    <text class="b ink" x="246" y="114" font-size="12" text-anchor="end" textLength="36" lengthAdjust="spacingAndGlyphs">$0.00</text>
+    <rect class="host" x="14" y="132" width="100" height="26" rx="6"/>
+    <text class="b wh" x="64" y="149" font-size="11" text-anchor="middle">Pay now</text>
+  </g>
+  <!-- the two numbered red frames, as the widget draws them on the screenshot -->
+  <g id="marks">
+    <rect class="fr" x="10" y="128" width="108" height="34" rx="5"/>
+    <rect class="fr" x="204" y="98" width="50" height="24" rx="4"/>
+    <circle class="redf ring" cx="10" cy="128" r="8" stroke-width="1.5"/>
+    <circle class="redf ring" cx="204" cy="98" r="8" stroke-width="1.5"/>
+    <text x="10" y="131.5" font-size="10" font-weight="700" text-anchor="middle" fill="#FFFFFF">1</text>
+    <text x="204" y="101.5" font-size="10" font-weight="700" text-anchor="middle" fill="#FFFFFF">2</text>
+  </g>
+</defs>
+
+<rect class="bg" width="880" height="544" rx="16"/>
+
+<!-- 1. Tester marks the problem -->
+<g transform="translate(24 28)">
+  <rect class="surf ln s1" x=".5" y=".5" width="263" height="355" rx="12"/>
+  <g clip-path="url(#win)">
+    <rect class="sunk" width="264" height="26"/>
+    <line class="ln" x1="0" y1="26" x2="264" y2="26"/>
+    <circle class="bar" cx="14" cy="13" r="3.5"/><circle class="bar" cx="25" cy="13" r="3.5"/><circle class="bar" cx="36" cy="13" r="3.5"/>
+    <rect class="surf" x="58" y="6" width="148" height="14" rx="7"/>
+    <text class="mu m" x="132" y="16" font-size="9" text-anchor="middle">shop.example/cart</text>
+    <use href="#shop"/>
+    <use href="#marks"/>
+    <text class="b ink" x="14" y="192" font-size="11">Delivery</text>
+    <rect class="bar" x="14" y="202" width="150" height="5" rx="2.5"/>
+    <rect class="bar" x="14" y="214" width="112" height="5" rx="2.5"/>
+    <rect class="tan" x="14" y="240" width="52" height="52" rx="8"/>
+    <rect class="bar" x="14" y="300" width="40" height="5" rx="2.5"/>
+  </g>
+  <!-- the widget: round button on the right edge, panel open below it -->
+  <circle class="sh" cx="241" cy="146" r="15"/>
+  <circle class="fab" cx="241" cy="143" r="15"/>
+  <path class="nf fabi" d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z" transform="translate(233.2 135.2) scale(.65)" stroke-width="2.2" stroke-linejoin="round"/>
+  <g transform="translate(78 170)">
+    <rect class="sh" x="0" y="2" width="176" height="176" rx="12"/>
+    <rect class="surf ln s1" x=".5" y=".5" width="175" height="175" rx="12"/>
+    <text class="b ink" x="12" y="23" font-size="11.5">Send feedback</text>
+    <path class="nf gl" d="M158 14l8 8m0-8l-8 8" stroke-width="1.6" stroke-linecap="round"/>
+    <rect class="sunk" x="10" y="32" width="156" height="22" rx="8"/>
+    <rect class="surf ln s1" x="12.5" y="34.5" width="49" height="17" rx="6"/>
+    <text class="b ink" x="37" y="46.5" font-size="10" text-anchor="middle">Bug</text>
+    <text class="mu" x="88" y="46.5" font-size="10" text-anchor="middle">Idea</text>
+    <text class="mu" x="139" y="46.5" font-size="10" text-anchor="middle">Other</text>
+    <rect class="surf ln2 s1" x="10.5" y="62.5" width="155" height="43" rx="8"/>
+    <text class="ink" x="20" y="79" font-size="10">Pay does nothing,</text>
+    <text class="ink" x="20" y="93" font-size="10">total shows $0.00.</text>
+    <g transform="translate(10 114)">
+      <rect class="sunk ln s1" x=".5" y=".5" width="29" height="21" rx="4"/>
+      <rect class="bar" x="4" y="5" width="12" height="2.5" rx="1.2"/>
+      <rect class="bar" x="4" y="9" width="8" height="2.5" rx="1.2"/>
+      <rect class="nf red" x="3" y="13" width="14" height="5" rx="1.5" stroke-width="1.2"/>
+      <rect class="nf red" x="21" y="4" width="6" height="5" rx="1.5" stroke-width="1.2"/>
+    </g>
+    <rect class="surf ln2 s1" x="46.5" y="114.5" width="119" height="21" rx="10.5"/>
+    <path class="nf gl" d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M12 6.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11z" transform="translate(54.5 118.5) scale(.5)" stroke-width="2.6" stroke-linecap="round"/>
+    <text class="b ink" x="70" y="128.5" font-size="10" textLength="90" lengthAdjust="spacingAndGlyphs">Mark the problem</text>
+    <rect class="fab" x="10" y="144" width="156" height="22" rx="11"/>
+    <text class="b onb" x="88" y="159" font-size="10.5" text-anchor="middle">Send</text>
+  </g>
+</g>
+
+<!-- 2. You decide -->
+<g transform="translate(308 28)">
+  <rect class="surf ln s1" x=".5" y=".5" width="263" height="311" rx="12"/>
+  <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALMAAADLCAMAAAASu1JtAAADAFBMVEVTYiDc4NwjJSFUZCdZZCg1RyAhIyQfZNkpHRj00qgeLlY7SyE7SSXOtaSyi1hca2BDZJaknpI0bLsqLSAhJ0c6TBm7xcRdgiUrUWu4wL1OXTDgjWZQgMlogBiUYBDifkVphF2AgFVERES7hDqjdmBQMGD2wH9jGwAAAAAyV0YKCAUPFQ3IfDnLhUf5+vjKgTxOaBctSTlYdSVVNRAuFwZXdBomaNVmNwtTaSgzJQ8UJBTXlVWMWCqqaClKKQwqODBGZlAyTEM6Y0wtUju1dTQnCgKJSRCVVhcSFRPGfUOVZDKweUdFWxhwRBe3hFEKCgoUFhJuSihJWSosNhEcZ9SqZBpGWU2kWxUYKiXqp2sTFhFldyx4VC8SFhBOOSbq6ugICAgNFg0nauQHFSwaNCjxtXUVFxM2Z7M2RxQTFxMoKiZGGgNTRS0uctUrc+j2xJAMJ1DuuYjRmGgBCilnKwQNCgzW2NbUpm6OaEcLCgoMCQpmgytKSEewimZ2dnPlnGjlmVUNDAy1trMcaOZURBaRdCpjdCvrollsZhdldC07UhVJWBJGeNGUdE1pa2xsaCxYaSTJycgwWqmMi4oFGkkWNWhjdht1VxcUJQ9XaCVVaCdKcFeXl5OFfHWjXSNzZk0uV5MjGhbaollPZRbXtowpKRokJyooKCgZJSerqqjYs3dGRwiITSQaIhhjOiRodkW5lm1Fa60ZIxoaIhne4eIaIxmCPQItNy4mKSgnKCQkJRzFxLkZMloPLWcZGyQYJCRIdbFWZRoSGCccc+QSFyiuo5dCaMf1yqdyWkYWKCjiilOLgnclSoYaIxwlHRPJi2IZMg0XGieka0MlJyIySgPiiDkkIhwpMy0jJRKVZhksNCYGACbKq4hGKyNTZyVYaSIuNjIkJygbIRtcgBgiJRiEXEdWaB1dcyVgghkaIyI4YpkeQDFicSsSGibCbiNFWiIWHSVldS1jayo1URUvN044OAd7g4JRYhxPZCNhdCddbSgdRIkYIyocKCkaQ3RaZ2MKCcgXAAABAHRSTlMc/5ukbCTN/xP//9BX////////Ther/////8///xD///8GD///EP//AP/9/f/////+/v////////3+/v/////+//7////////N////+P//07P//f////////9S//8v//8tFv/+//+P//xv/v///////v////+u////kE////////9u///9/3H//4f8Dv////92//7//////xWL1P///////3H/Ev8tsRRr//8L/0//////s23/Mf9JkXGs////srP/NC//E/////8R////zDL//5P/KAv/cZAY/ysO//+vNRZRhv9R/5JM/4f//7Zv/9tLVYQyEw7/0hMuSf9TMf//+H/11gAAKrRJREFUeNrVnQd8W2f195VOKKXMF/jv/7uje63Ysq4tS5aurFiyZcmSJauRp5w4djxkZ9hZTlKnSZrQktk2SRPoSOhKV9rSQRelmy5KgQKFQtnwZ7/sF/gz3t85z71XV7IkO5bhw/sktmVJtr736Pec55zzDFsW/320FelutK0r5vJcy98D8NYtIVni1hYf/f+BecXONsaVdewt3X/vzEQsDwwMSAPcGHtowZlXzE11c2r9cUkgr3v86NGjj69bN7Ae30tt71lY5u42qS29ULqAkd0gPnry6k/t379/ePjq/3z8CGFLH11I5v44dLdlgfpemyR3ygOf+NE/76+tXVnL7er/PLJ+/fqS+jhj5lHuLN0LhAwVr/vRk/+8unbNystWrqy9+GJQD/8nMZeAtsxDgICO9y+AMEJAXr/uySeHa1evATOgLyPo1cMf4K44ulDM3SAGc9sCdMMt4Fp/dHj/6traNWueeUZjBvXV7z65XirxZp4p85DMzNJo+U6OkB8HMozMzCtXrrxYtNrhowN4jdDTC8KchjIyPvy+8sWxEchHrt5fu3LlmpVrVp9/Pkm5ViDXDg8fXY8X+dxXF4J5FMx+/0L0wq3U/z69es35QIbLuPj8i1cayOfXvvvkOli67ekFYO5HXNCZ8rsXwN1BzevXDa+++DJ0P2FhnZm+HR7+M/mOzy0AczfMbLf6SRxl9kIaTWDm2ovXPLNG88zs69AuOx+3Vp88IhVTtOVMHZ3barXb3VK5vXCrZuY1z1y8WiO+7DJ2dbXnEzO6IRn6W2Uzp+HoBhusdv8gFB0q02vIA48Pw2c888xqgczM4har49PkOn5aNvMQzGxfam202t2ALqsXxmV54CSGvzVrVgs714rul23D64oJ+kyY0wgP3A3EbO0E81AZyF+Fyo4Ms2vWmWtzkYlZlj7ZXybzEKRhv3bpUquVDV1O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" x="12" y="6" width="18" height="20.4"/>
+  <use href="#wm" x="36" y="9" width="60" height="14"/>
+  <line class="ln" x1="0" y1="32" x2="264" y2="32"/>
+  <text class="mu" x="14" y="52" font-size="10.5" textLength="56" lengthAdjust="spacingAndGlyphs">#42 · Shop</text>
+  <rect class="p-new s1" x="80.5" y="40.5" width="47" height="16" rx="8"/>
+  <text class="b p-new-t" x="104" y="52" font-size="10" text-anchor="middle">Unread</text>
+  <text class="mu" x="136" y="52" font-size="10.5">Bug</text>
+  <text class="b ink" x="14" y="78" font-size="13.5">Pay does nothing</text>
+  <g transform="translate(14 88)">
+    <g clip-path="url(#thumb)">
+      <rect class="surf" width="236" height="122"/>
+      <g transform="translate(4.5 -22.4) scale(.86)"><use href="#shop"/><use href="#marks"/></g>
+    </g>
+    <rect class="nf ln s1" x=".5" y=".5" width="235" height="121" rx="8"/>
+  </g>
+  <text class="b ink" x="14" y="230" font-size="10.5">Decision for the agent</text>
+  <rect class="surf ln2 s1" x="14.5" y="238.5" width="235" height="25" rx="6"/>
+  <text class="ink" x="24" y="255" font-size="10">Fix Pay and the total; test checkout.</text>
+  <rect class="brand" x="14" y="274" width="236" height="28" rx="8"/>
+  <text class="b onb" x="124" y="292" font-size="11.5" text-anchor="middle">Ready for agent</text>
+  <rect class="nf ln2 s1" x="224.5" y="281.5" width="14" height="15" rx="4" style="stroke:#FFFFFF;stroke-opacity:.6"/>
+  <text class="onb" x="231.5" y="292" font-size="9" text-anchor="middle">r</text>
+  <circle cx="20" cy="342" r="13" fill="#2AABEE"/>
+  <path d="M10.5 337.2L28.2 330.4c.8-.3 1.5.2 1.2 1.4l-3 14.2c-.2 1-.8 1.3-1.6.8l-4.5-3.3-2.2 2.1c-.2.2-.4.4-.9.4l.3-4.6 8.4-7.6c.4-.3-.1-.5-.6-.2l-10.4 6.5-4.5-1.4c-1-.3-1-1 .2-1.5z" fill="#FFFFFF" transform="translate(-1.5 4.5)"/>
+  <rect class="surf ln s1" x="42.5" y="328.5" width="207" height="27" rx="13.5"/>
+  <text class="t2" x="58" y="346" font-size="11">Or reply in Telegram</text>
+</g>
+
+<!-- 3. Your agent fixes it -->
+<g transform="translate(592 28)">
+  <rect class="term s1" x=".5" y=".5" width="263" height="355" rx="12"/>
+  <circle cx="16" cy="17" r="4" fill="#4A4D53"/><circle cx="30" cy="17" r="4" fill="#4A4D53"/><circle cx="44" cy="17" r="4" fill="#4A4D53"/>
+  <text class="m" x="132" y="20.5" font-size="10" text-anchor="middle" fill="#7E8188">~/shop</text>
+  <line x1="0" y1="34" x2="264" y2="34" stroke="#34363A"/>
+  <g class="m" font-size="10.5">
+    <text x="14" y="58"><tspan class="pr">$</tspan><tspan class="cm"> postbox claim 42</tspan></text>
+    <text class="hd" x="14" y="84">## Marked on the page</text>
+    <text class="bd" x="14" y="102">1. button.checkout "Pay now"</text>
+    <text class="bd" x="14" y="120">2. span.total "$0.00"</text>
+    <text class="hd" x="14" y="142">## Steps before sending</text>
+    <text class="bd" x="14" y="160">- 9 s before sending: clicked …</text>
+    <text class="hd" x="14" y="182">## Decision for the agent</text>
+    <text class="bd" x="14" y="200">Fix Pay and the total; …</text>
+    <text class="hd" x="14" y="222">## Page errors and failed requests</text>
+    <text class="bd" x="14" y="240"><tspan>- request: POST /api/cart </tspan><tspan class="er">500</tspan></text>
+    <text x="14" y="272"><tspan class="pr">$</tspan><tspan class="cm"> postbox done 42 --note "fixed …"</tspan></text>
+    <text class="pr" x="14" y="290">#42 -&gt; done</text>
+    <text x="14" y="314"><tspan class="pr">$</tspan></text>
+    <rect class="cm" x="26" y="304" width="6.5" height="12" opacity=".75"/>
+  </g>
+</g>
+
+<!-- steps flow left to right -->
+<path class="nf gl" d="M295 200l6 6-6 6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path class="nf gl" d="M579 200l6 6-6 6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+<!-- numbered captions -->
+<g>
+  <circle class="brand" cx="37" cy="411" r="12.5"/>
+  <text class="b onb" x="37" y="416" font-size="13" text-anchor="middle">1</text>
+  <text class="b ink" x="58" y="416" font-size="15">Tester marks the problem</text>
+  <text class="mu" x="58" y="437" font-size="12">One script tag. No account.</text>
+  <text class="mu" x="58" y="454" font-size="12">Steps and errors come along.</text>
+</g>
+<g>
+  <circle class="brand" cx="321" cy="411" r="12.5"/>
+  <text class="b onb" x="321" y="416" font-size="13" text-anchor="middle">2</text>
+  <text class="b ink" x="342" y="416" font-size="15">You decide</text>
+  <text class="mu" x="342" y="437" font-size="12">Read it, then press one button.</text>
+  <text class="mu" x="342" y="454" font-size="12">Or decide from your phone.</text>
+</g>
+<g>
+  <circle class="brand" cx="605" cy="411" r="12.5"/>
+  <text class="b onb" x="605" y="416" font-size="13" text-anchor="middle">3</text>
+  <text class="b ink" x="626" y="416" font-size="15">Your agent fixes it</text>
+  <text class="mu" x="626" y="437" font-size="12">It reads the brief and fixes it.</text>
+  <text class="mu" x="626" y="454" font-size="12">Then it closes with a note.</text>
+</g>
+
+<!-- the life of a letter -->
+<line class="ln" x1="24" y1="482" x2="856" y2="482"/>
+<g font-size="12">
+  <rect class="p-new s1" x="24.5" y="496.5" width="63" height="23" rx="11.5"/>
+  <text class="b p-new-t" x="56" y="512" text-anchor="middle">Unread</text>
+  <path class="nf gl" d="M93 508h16m-4-4l4 4-4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="p-ready s1" x="114.5" y="496.5" width="57" height="23" rx="11.5"/>
+  <text class="b p-ready-t" x="143" y="512" text-anchor="middle">Ready</text>
+  <path class="nf gl" d="M177 508h16m-4-4l4 4-4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="p-doing s1" x="198.5" y="496.5" width="87" height="23" rx="11.5"/>
+  <text class="b p-doing-t" x="242" y="512" text-anchor="middle">In progress</text>
+  <path class="nf gl" d="M291 508h16m-4-4l4 4-4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect class="p-done s1" x="312.5" y="496.5" width="51" height="23" rx="11.5"/>
+  <text class="b p-done-t" x="338" y="512" text-anchor="middle">Done</text>
+</g>
+<text class="mu" x="856" y="512" font-size="12" text-anchor="end">Self-hosted: Cloudflare Pages · Postgres · R2</text>
+</svg>

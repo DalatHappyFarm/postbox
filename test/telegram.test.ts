@@ -106,7 +106,7 @@ describe("Telegram webhook", () => {
 
 describe("marks in the letter message", () => {
   it("adds the count to the where line from 1 up: 1 mark, 3 marks, nothing for none", () => {
-    const l = { id: 5, project_name: "Scar", kind: "bug", text: "x", screen: "/cart", platform: "web", marks: 0 };
+    const l = { id: 5, project_name: "Shop", kind: "bug", text: "x", screen: "/cart", platform: "web", marks: 0 };
     const where = (marks: number) => letterText({ ...l, marks }, "", "https://pb.test", true).split("\n")[1];
     expect([where(0), where(1), where(3)]).toEqual(["Bug · /cart · web", "Bug · /cart · web · 1 mark", "Bug · /cart · web · 3 marks"]);
     expect(letterText({ ...l, kind: "idea", screen: null, platform: null, marks: 2 }, "", "https://pb.test", false).split("\n")[1]).toBe("Idea · 2 marks");
