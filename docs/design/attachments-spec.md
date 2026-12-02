@@ -1,5 +1,10 @@
 # Attachments: spec (2026-10-17)
 
+The design spec of attachments: limits, the submit contract, storage and the clients.
+For the API routes, see the [API reference](../api.md).
+
+[Back to the README](../../README.md) · [All docs](../README.md)
+
 Design decisions: testers attach photos from the library and from the camera, besides the automatic screenshot; at most 4 images per feedback for now, and every limit is configurable through variables; security and performance first, no wasted resources.
 
 ## 1. Limits (one source of truth: Pages variables)

@@ -3,7 +3,7 @@
 # smoke test (scripts/deploy.sh) stops the run before production.
 # Needs the repository variable CLOUDFLARE_ACCOUNT_ID and the secrets CLOUDFLARE_API_TOKEN
 # (Account > Cloudflare Pages > Edit), DATABASE_URL_STAGING and DATABASE_URL_PRODUCTION.
-# Without the variable (a fork, say) the job is skipped. Only the deploy steps get the Cloudflare credentials. The Pages project is `name` in wrangler.toml.
+# Without the variable (a fork, say) the job is skipped. Only the deploy steps get the Cloudflare credentials. The Pages project and buckets are the names in wrangler.toml, or the optional variables PAGES_PROJECT, R2_BUCKET, R2_BUCKET_STAGING.
 name: Deploy
 
 on:
@@ -49,6 +49,9 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_BUCKET_STAGING: ${{ vars.R2_BUCKET_STAGING }}
       - name: Migrate production
         run: pnpm db:migrate
         env:
@@ -58,3 +61,6 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_BUCKET_STAGING: ${{ vars.R2_BUCKET_STAGING }}

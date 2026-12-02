@@ -1,5 +1,10 @@
 # Triage at scale: spec (2026-10-17)
 
+The design spec of triage at scale: the data, the API, the dashboard and the agent experience.
+For the agent loop, see the [Agent guide](../agent-guide.md).
+
+[Back to the README](../../README.md) · [All docs](../README.md)
+
 Goal: one person can work through 100 or more letters for a project quickly and well, decide what each one needs, and hand the decided ones to a coding agent.
 Feedback is input for an agent; the owner stands in the middle and makes the decision (human in the loop).
 This phase is manual on both sides of the owner: letters come from apps or are typed in by hand, and an agent picks up decided work through the CLI; automation comes in a later phase.

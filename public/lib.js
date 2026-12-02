@@ -1,7 +1,7 @@
 // Pure helpers for the dashboard; no DOM, unit tested in test/dashboard.test.ts.
 
 export const STATUSES = ["new", "ready", "doing", "done", "wont_fix", "duplicate"];
-// UI words from docs/postbox.md section 2; the API keeps the technical status names.
+// UI words from docs/glossary.md; the API keeps the technical status names.
 export const STATUS_LABEL = { new: "Unread", ready: "Ready for agent", doing: "In progress", done: "Done", wont_fix: "Won't fix", duplicate: "Duplicate" };
 export const KINDS = ["bug", "idea", "other"];
 export const KIND_LABEL = { bug: "Bug", idea: "Idea", other: "Other" };
@@ -166,7 +166,7 @@ export function decodeHash(hash) {
   return s;
 }
 
-/** Query string for GET /api/feedback (docs/triage-spec.md section 3); empty filters are left out, `status` is the API value. */
+/** Query string for GET /api/feedback (docs/design/triage-spec.md section 3); empty filters are left out, `status` is the API value. */
 export function listQuery({ project = "", status = "", kind = "", q = "", screen = "", build = "", priority = "", label = "", source = "", sort = "new", cursor = "", limit = 50 } = {}) {
   const p = new URLSearchParams({ limit: String(limit) });
   const add = (k, v) => v !== "" && v != null && p.set(k, v);

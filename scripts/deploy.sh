@@ -4,10 +4,18 @@
 # deployment answers and reaches its database. "main" is production; any other branch is a preview
 # (staging database and bucket), and "staging" is the staging deployment.
 # Run the migrations of that environment first (pnpm db:migrate with its DATABASE_URL).
+# PAGES_PROJECT, R2_BUCKET and R2_BUCKET_STAGING, when set, replace the names in wrangler.toml for this deploy only.
 set -euo pipefail
 branch=${1:?usage: scripts/deploy.sh <branch>}
 log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+toml_backup=$(mktemp)
+cp wrangler.toml "$toml_backup"
+trap 'cp "$toml_backup" wrangler.toml; rm -f "$log" "$toml_backup"' EXIT
+
+if [ -n "${PAGES_PROJECT:-}" ]; then sed -i.bak "s/^name = \".*\"/name = \"$PAGES_PROJECT\"/" wrangler.toml; fi
+if [ -n "${R2_BUCKET:-}" ]; then sed -i.bak "s/^bucket_name = \"postbox-shots\"/bucket_name = \"$R2_BUCKET\"/" wrangler.toml; fi
+if [ -n "${R2_BUCKET_STAGING:-}" ]; then sed -i.bak "s/^bucket_name = \"postbox-shots-staging\"/bucket_name = \"$R2_BUCKET_STAGING\"/" wrangler.toml; fi
+rm -f wrangler.toml.bak
 
 pnpm exec wrangler pages deploy --branch "$branch" --commit-dirty=true | tee "$log"
 url=$(grep -oE 'https://[a-z0-9-]+\.[a-z0-9.-]+\.pages\.dev' "$log" | head -1)

@@ -1,6 +1,6 @@
 // Fills a `demo` mailbox with 120 neutral letters through the admin API, so the dashboard can be judged at the scale it is built for.
 // usage: node scripts/seed-demo.ts --yes [--url https://x.pages.dev] [--token ...]   (or POSTBOX_URL and POSTBOX_TOKEN)
-// Deterministic (fixed seed). Never prints the token. Photos are generated here: PNG phone-like screens and blocky grayscale JPEGs.
+// Deterministic (fixed seed). Never prints the token. Photos are generated here: PNG screenshots of made-up phone apps and web pages.
 import { deflateSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,43 +22,176 @@ export function makePng(w: number, h: number, px: (x: number, y: number) => [num
   return cat(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", cat(be32(w), be32(h), Uint8Array.from([8, 2, 0, 0, 0]))), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array()));
 }
 
-// Baseline grayscale JPEG whose 8x8 blocks are flat (DC only): standard luminance DC Huffman table, quantiser 8, EOB for every block.
-const DC_BITS = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
-const DC_VALS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-const DC_CODES = (() => { const out: [number, number][] = []; let code = 0, k = 0; DC_BITS.forEach((n, i) => { for (let j = 0; j < n; j++) out[DC_VALS[k++]] = [code++, i + 1]; code <<= 1; }); return out; })();
+// ---- screens drawn in code: rounded boxes on a pixel canvas, so the demo images look like real app and web screens ----
+type RGB = [number, number, number];
+const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
+const mix = (a: RGB, b: RGB, t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t)) as RGB;
+const WHITE: RGB = [255, 255, 255], INK = rgb("#2A2F3A"), MUTED = rgb("#B7BDC9"), LINE = rgb("#E3E6EC");
+const ACCENTS = ["#3B82F6", "#14A38B", "#7C5CFA", "#F0782D", "#D9468F", "#2E9E5B", "#5468E8", "#0E9FD3"].map(rgb);
+const PAGES = ["#F3F5F9", "#F7F5F2", "#F1F7F5"].map(rgb);
+type Box = [x: number, y: number, w: number, h: number, r: number];
 
-/** `shade(bx, by)` gives 0..255 per 8x8 block. */
-export function makeJpeg(w: number, h: number, shade: (bx: number, by: number) => number): Uint8Array {
-  const seg = (m: number, body: number[]) => [0xff, m, (body.length + 2) >> 8, (body.length + 2) & 255, ...body];
-  const bw = Math.ceil(w / 8), bh = Math.ceil(h / 8);
-  const bits: number[] = [];
-  const put = (v: number, n: number) => { for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1); };
-  let prev = 0;
-  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
-    const dc = Math.max(0, Math.min(255, Math.round(shade(bx, by)))) - 128; // DC = 8 * (v - 128), divided by quantiser 8
-    const diff = dc - prev; prev = dc;
-    const cat = diff === 0 ? 0 : Math.floor(Math.log2(Math.abs(diff))) + 1;
-    put(...DC_CODES[cat]);
-    if (cat) put(diff < 0 ? diff + (1 << cat) - 1 : diff, cat);
-    put(0b1010, 4); // AC end of block (standard luminance AC table: EOB is 1010)
+/** Coverage (0..1) of a rounded box at a pixel centre, from its signed distance, so edges are anti-aliased. */
+function cover([x, y, w, h, r]: Box, px: number, py: number) {
+  r = Math.min(r, w / 2, h / 2);
+  const qx = Math.abs(px - x - w / 2) - (w / 2 - r), qy = Math.abs(py - y - h / 2) - (h / 2 - r);
+  const sd = qx > 0 && qy > 0 ? Math.sqrt(qx * qx + qy * qy) - r : Math.max(qx, qy) - r; // the corner arc, or a straight edge or the inside
+  return sd <= -0.5 ? 1 : sd >= 0.5 ? 0 : 0.5 - sd;
+}
+
+class Canvas {
+  px: Uint8Array;
+  clip: Box | null = null;
+  w: number;
+  h: number;
+  constructor(w: number, h: number, bg: RGB) { this.w = w; this.h = h; this.px = new Uint8Array(w * h * 3); for (let i = 0; i < w * h; i++) this.px.set(bg, i * 3); }
+  box(x: number, y: number, w: number, h: number, c: RGB, r = 0, a = 1) {
+    const clip = this.clip, [cx, cy, cw, ch] = clip ?? [0, 0, this.w, this.h]; // visit only the part of the box inside the clip
+    const rr = Math.min(r, w / 2, h / 2), hw = w / 2 - rr, hh = h / 2 - rr;
+    for (let j = Math.max(0, Math.floor(Math.max(y, cy))); j < Math.min(this.h, Math.ceil(Math.min(y + h, cy + ch))); j++) {
+      const qy = Math.abs(j + 0.5 - y - h / 2) - hh;
+      for (let i = Math.max(0, Math.floor(Math.max(x, cx))); i < Math.min(this.w, Math.ceil(Math.min(x + w, cx + cw))); i++) {
+        const qx = Math.abs(i + 0.5 - x - w / 2) - hw;
+        const sd = qx > 0 && qy > 0 ? Math.sqrt(qx * qx + qy * qy) - rr : Math.max(qx, qy) - rr; // corner arc, straight edge or inside
+        let k = sd <= -0.5 ? a : sd >= 0.5 ? 0 : (0.5 - sd) * a;
+        if (k > 0 && clip) k *= cover(clip, i + 0.5, j + 0.5);
+        if (k > 0) for (let q = 0; q < 3; q++) { const o = (j * this.w + i) * 3 + q; this.px[o] = Math.round(this.px[o] + (c[q] - this.px[o]) * k); }
+      }
+    }
   }
-  while (bits.length % 8) bits.push(1);
-  const data: number[] = [];
-  for (let i = 0; i < bits.length; i += 8) { const b = parseInt(bits.slice(i, i + 8).join(""), 2); data.push(b); if (b === 0xff) data.push(0); }
-  // The standard luminance AC table (its code for EOB, symbol 0x00, is 1010).
-  const AC_BITS = [0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d];
-  const AC_VALS = [0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa];
-  return Uint8Array.from([
-    0xff, 0xd8,
-    ...seg(0xe0, [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
-    ...seg(0xdb, [0, ...new Array(64).fill(8)]),
-    ...seg(0xc0, [8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0]),
-    ...seg(0xc4, [0x00, ...DC_BITS, ...DC_VALS]),
-    ...seg(0xc4, [0x10, ...AC_BITS, ...AC_VALS]),
-    ...seg(0xda, [1, 1, 0x00, 0, 63, 0]),
-    ...data,
-    0xff, 0xd9,
-  ]);
+  bar(x: number, y: number, w: number, h: number, c: RGB, a = 1) { this.box(x, y, w, h, c, h / 2, a); }
+  circle(cx: number, cy: number, r: number, c: RGB, a = 1) { this.box(cx - r, cy - r, 2 * r, 2 * r, c, r, a); }
+  /** A white card with a 2 px border. */
+  card(x: number, y: number, w: number, h: number, r: number) { this.box(x, y, w, h, LINE, r); this.box(x + 2, y + 2, w - 4, h - 4, WHITE, r - 2); }
+}
+
+/** One screen: a phone app (720 x 1560) or a web page (1280 x 800), in one soft accent colour with a random layout. */
+function paintScreen(phone: boolean, r: () => number) {
+  r(); r(); r(); // the first draws of nearby seeds look alike
+  const acc = ACCENTS[Math.floor(r() * ACCENTS.length)];
+  const tint = mix(acc, WHITE, 0.84), tint2 = mix(acc, WHITE, 0.62);
+  const c = phone ? new Canvas(720, 1560, PAGES[Math.floor(r() * PAGES.length)]) : new Canvas(1280, 800, PAGES[Math.floor(r() * PAGES.length)]);
+  const { w, h } = c;
+  const wd = (lo: number, hi: number) => Math.round(lo + r() * (hi - lo));
+  const chip = (x: number, y: number, cw: number, ch: number, bg: RGB) => { c.bar(x, y, cw, ch, bg); c.bar(x + ch / 2, y + ch / 2 - 4, cw - ch, 8, mix(bg, INK, 0.5)); };
+  const button = (x: number, y: number, bw: number, bh: number) => { c.box(x, y, bw, bh, acc, bh / 3); c.bar(x + bw * 0.28, y + bh / 2 - 6, bw * 0.44, 12, WHITE); };
+  const para = (x: number, y: number, pw: number, n: number, lh: number, bh: number) => { for (let k = 0; k < n; k++) c.bar(x, y + k * lh, k === n - 1 ? pw * 0.6 : pw, bh, MUTED); };
+  /** A picture: sky, sun and two hills, cut to a rounded box. */
+  const scene = (x: number, y: number, sw: number, sh: number, rad: number) => {
+    c.clip = [x, y, sw, sh, rad];
+    c.box(x, y, sw, sh, tint2);
+    c.circle(x + sw * 0.74, y + sh * 0.3, sh * 0.13, WHITE, 0.85);
+    c.circle(x + sw * 0.2, y + sh, sh * 0.62, mix(acc, WHITE, 0.4));
+    c.circle(x + sw * 0.78, y + sh * 1.1, sh * 0.7, acc, 0.55);
+    c.clip = null;
+  };
+  const bars = (x: number, y: number, bw: number, bh: number, n: number) => { // a bar chart, baseline at y + bh
+    const gap = (bw - n * 52) / (n - 1), hi = Math.floor(r() * n);
+    for (let k = 0; k < n; k++) { const v = wd(bh * 0.3, bh); c.box(x + k * (52 + gap), y + bh - v, 52, v, k === hi ? acc : tint2, 10); }
+    c.box(x, y + bh, bw, 2, LINE);
+  };
+  /** Rows of avatar, title, subtitle and a chip or time, with dividers. */
+  const rows = (x: number, y: number, rw: number, n: number, rh: number) => {
+    for (let k = 0; k < n; k++) {
+      const ry = y + k * rh;
+      c.circle(x + 40, ry + rh / 2, 36, k % 3 === 0 ? tint2 : tint);
+      c.bar(x + 100, ry + rh / 2 - 34, wd(200, 300), 26, INK, 0.85);
+      c.bar(x + 100, ry + rh / 2 + 10, wd(140, 260), 18, MUTED);
+      if (r() < 0.5) chip(x + rw - 140, ry + rh / 2 - 20, 108, 40, tint); else c.bar(x + rw - 96, ry + rh / 2 - 9, 64, 18, MUTED);
+      if (k < n - 1) c.box(x + 100, ry + rh - 1, rw - 132, 2, LINE);
+    }
+  };
+  if (phone) {
+    const colored = r() < 0.6, fg = colored ? WHITE : INK, y0 = 168, y1 = h - 136;
+    const layout = Math.floor(r() * 5);
+    if (layout === 0) { // list
+      const n = Math.ceil((y1 - y0 - 24) / 128); // the last row runs under the tab bar
+      c.card(40, y0 + 24, w - 80, n * 128, 28); rows(72, y0 + 24, w - 144, n, 128);
+    } else if (layout === 1) { // feed of cards with a picture
+      for (let k = 0; k < 3; k++) {
+        const y = y0 + 24 + k * 424;
+        c.card(40, y, w - 80, 400, 28); scene(58, y + 18, w - 116, 210, 20);
+        c.bar(72, y + 256, wd(260, 420), 26, INK, 0.88); c.bar(72, y + 298, wd(380, 540), 18, MUTED);
+        chip(72, y + 336, 140, 40, tint); button(w - 72 - 176, y + 330, 176, 52);
+      }
+    } else if (layout === 2) { // form
+      let y = y0 + 40;
+      c.bar(48, y, wd(300, 420), 40, INK, 0.9); para(48, y + 72, 560, 2, 32, 20); y += 168;
+      for (let k = 3 + Math.floor(r() * 2); k > 0; k--) {
+        c.bar(48, y, wd(120, 220), 18, INK, 0.6); c.card(40, y + 34, w - 80, 88, 18); c.bar(72, y + 70, wd(180, 380), 18, MUTED); y += 158;
+      }
+      c.bar(48, y + 12, 300, 22, INK, 0.7); c.bar(w - 152, y, 104, 56, acc); c.circle(w - 74, y + 28, 24, WHITE);
+      c.bar(48, y + 108, 260, 22, INK, 0.7); c.bar(w - 152, y + 96, 104, 56, LINE); c.circle(w - 126, y + 124, 24, WHITE); para(48, y + 180, w - 96, 2, 30, 16);
+      button(40, y1 - 120, w - 80, 96);
+    } else if (layout === 3) { // stats and a chart
+      const tw = (w - 104) / 2;
+      for (let k = 0; k < 4; k++) {
+        const x = 40 + (k % 2) * (tw + 24), y = y0 + 24 + (k >> 1) * 244;
+        c.card(x, y, tw, 220, 28); c.bar(x + 28, y + 32, wd(100, 180), 18, MUTED); c.bar(x + 28, y + 76, wd(120, 200), 48, k === 0 ? acc : INK, 0.9); chip(x + 28, y + 160, 112, 36, tint);
+      }
+      const y = y0 + 24 + 488 + 24;
+      c.card(40, y, w - 80, 380, 28); c.bar(68, y + 32, 200, 22, INK, 0.85); bars(68, y + 84, w - 136, 240, 7);
+      c.card(40, y + 404, w - 80, y1 - y - 404 - 24, 28); rows(72, y + 404 + 4, w - 144, 2, 120);
+    } else { // detail
+      scene(40, y0 + 24, w - 80, 600, 28);
+      let y = y0 + 24 + 600 + 40;
+      c.bar(48, y, wd(400, 560), 36, INK, 0.9); chip(48, y + 64, 120, 40, tint); chip(184, y + 64, 160, 40, tint); chip(360, y + 64, 100, 40, tint);
+      para(48, y + 140, w - 96, 5, 38, 18); button(40, y1 - 120, w - 80, 96);
+    }
+    // header and tab bar come last, so a scrolled list or feed runs under them
+    c.box(0, 0, w, y0, colored ? acc : WHITE);
+    if (!colored) c.box(0, y0 - 2, w, 2, LINE);
+    c.bar(48, 18, 84, 20, fg, 0.85); c.box(w - 112, 16, 56, 24, fg, 8, 0.85); c.box(w - 164, 22, 36, 14, fg, 5, 0.6);
+    c.circle(68, 106, 28, fg, 0.22); c.bar(120, 92, wd(220, 360), 30, fg, 0.92); c.circle(w - 68, 106, 28, fg, 0.22);
+    c.box(0, y1, w, 136, WHITE); c.box(0, y1, w, 2, LINE);
+    const tabs = 4 + Math.floor(r() * 2), on = Math.floor(r() * tabs);
+    for (let k = 0; k < tabs; k++) { const cx = ((k + 0.5) * w) / tabs; c.circle(cx, y1 + 52, 22, k === on ? acc : MUTED, k === on ? 1 : 0.8); c.bar(cx - 30, y1 + 92, 60, 14, k === on ? acc : MUTED, 0.8); }
+  } else {
+    const layout = Math.floor(r() * 3), side = layout !== 2 && r() < 0.6;
+    c.box(0, 0, w, 72, WHITE); c.box(0, 70, w, 2, LINE);
+    c.box(40, 20, 32, 32, acc, 10); c.bar(84, 28, wd(90, 130), 16, INK, 0.9);
+    for (let k = 0; k < 4; k++) c.bar(260 + k * 120, 29, wd(56, 84), 14, k === 0 ? INK : MUTED, k === 0 ? 0.8 : 1);
+    c.box(w - 300, 18, 180, 36, PAGES[0], 18); c.bar(w - 280, 32, 90, 8, MUTED); c.circle(w - 64, 36, 20, tint2);
+    if (side) {
+      c.box(0, 72, 248, h - 72, WHITE); c.box(248, 72, 2, h - 72, LINE);
+      for (let k = 0; k < 7; k++) {
+        const y = 100 + k * 52;
+        if (k === 1) c.box(16, y, 216, 40, tint, 12);
+        c.box(32, y + 9, 22, 22, k === 1 ? acc : MUTED, 6, k === 1 ? 1 : 0.8); c.bar(70, y + 13, wd(80, 130), 14, k === 1 ? acc : INK, k === 1 ? 1 : 0.55);
+      }
+    }
+    const x0 = side ? 290 : 120, mw = w - x0 - (side ? 40 : 120);
+    if (layout === 0) { // table
+      c.bar(x0, 110, 220, 30, INK, 0.9); button(x0 + mw - 150, 103, 150, 44);
+      c.card(x0, 176, mw, 584, 18); c.clip = [x0 + 2, 178, mw - 4, 580, 16]; c.box(x0, 178, mw, 56, PAGES[0]); c.clip = null;
+      const cols = [x0 + 116, x0 + mw * 0.4, x0 + mw * 0.62, x0 + mw - 150];
+      cols.forEach((x, k) => c.bar(x, 198, wd(50, 90), 14, INK, 0.55));
+      for (let k = 0; k < 7; k++) {
+        const y = 234 + k * 74;
+        c.card(x0 + 24, y + 24, 24, 24, 7); c.circle(x0 + 84, y + 36, 18, k % 2 ? tint : tint2);
+        c.bar(cols[0], y + 28, wd(110, 190), 16, INK, 0.8); c.bar(cols[1], y + 29, wd(80, 150), 14, MUTED); c.bar(cols[2], y + 29, wd(60, 120), 14, MUTED);
+        chip(cols[3], y + 16, 104, 40, [tint, rgb("#DDF3E0"), rgb("#FFEBC2")][k % 3]);
+        if (k < 6) c.box(x0 + 2, y + 73, mw - 4, 2, LINE);
+      }
+    } else if (layout === 1) { // dashboard: three cards and a chart
+      c.bar(x0, 110, 240, 30, INK, 0.9); para(x0, 160, 420, 1, 0, 18);
+      const cw = (mw - 48) / 3;
+      for (let k = 0; k < 3; k++) { const x = x0 + k * (cw + 24); c.card(x, 204, cw, 190, 20); c.circle(x + 52, 262, 24, tint2); c.bar(x + 96, 250, wd(70, 120), 22, INK, 0.85); c.bar(x + 36, 322, wd(120, 200), 44, k === 0 ? acc : INK, 0.9); }
+      c.card(x0, 418, mw, 342, 20); c.bar(x0 + 36, 450, 200, 22, INK, 0.85); bars(x0 + 36, 500, mw - 72, 200, 10);
+    } else { // landing page: headline, buttons, picture, three features
+      c.bar(x0, 150, wd(500, 580), 54, INK, 0.92); c.bar(x0, 224, wd(360, 460), 54, INK, 0.92); para(x0, 310, 520, 3, 34, 18);
+      button(x0, 438, 200, 58); c.box(x0 + 224, 438, 160, 58, LINE, 20); c.box(x0 + 226, 440, 156, 54, WHITE, 18); c.bar(x0 + 262, 461, 84, 12, INK, 0.6);
+      scene(x0 + mw - 420, 120, 420, 370, 28);
+      for (let k = 0; k < 3; k++) { const cw = (mw - 48) / 3, x = x0 + k * (cw + 24); c.card(x, 540, cw, 210, 20); c.circle(x + 58, 596, 22, k === 1 ? acc : tint2); c.bar(x + 36, 646, wd(120, 180), 20, INK, 0.85); para(x + 36, 684, cw - 72, 2, 26, 14); }
+    }
+  }
+  return c;
+}
+
+/** The i-th letter's n-th photo: phone and web screens alternate. */
+export function photo(i: number, n: number): { bytes: Uint8Array; name: string; type: string } {
+  const c = paintScreen((i + n) % 2 === 0, rng(Math.imul(i * 8 + n + 1, 0x9e3779b1)));
+  return { bytes: makePng(c.w, c.h, (x, y) => { const o = (y * c.w + x) * 3; return [c.px[o], c.px[o + 1], c.px[o + 2]]; }), name: `s${i}-${n}.png`, type: "image/png" };
 }
 
 // ---- deterministic data ----
@@ -101,17 +234,6 @@ export function plan(n = COUNT): Plan[] {
     out[at] = { ...o, text: o.text.split("\n")[0] + " (same here, build " + pick(BUILDS) + ")", status: "duplicate", note: null, priority: null, labels: [], photos: r() < 0.5 ? 1 : 0, dupOf: oi };
   }
   return out;
-}
-
-function photo(i: number, n: number): { bytes: Uint8Array; name: string; type: string } {
-  if ((i + n) % 2 === 0) {
-    const hue = (i * 47 + n * 90) % 360;
-    const col = (l: number): [number, number, number] => { const k = (v: number) => { const a = (hue / 60 + v) % 6; return Math.round(255 * l * (1 - Math.max(0, Math.min(a, 4 - a, 1)) * 0.6)); }; return [k(0), k(4), k(2)]; };
-    // A phone screenshot at a real size (720 x 1560, a 3x screen at half scale): bar, cards, tab bar, so the viewer is judged on real proportions.
-    const w = 720, h = 1560;
-    return { bytes: makePng(w, h, (x, y) => (y < 112 ? col(0.45) : y > h - 136 ? [235, 235, 238] : (y - 112) % 320 < 248 && x > 40 && x < w - 40 ? [250, 250, 252] : col(0.95))), name: `s${i}-${n}.png`, type: "image/png" };
-  }
-  return { bytes: makeJpeg(1200, 800, (bx, by) => 60 + ((bx * 7 + by * 11 + i * 13 + n * 40) % 160)), name: `p${i}-${n}.jpg`, type: "image/jpeg" };
 }
 
 // ---- run ----

@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { handle } from "../lib/api.ts";
-import { stripJpeg } from "../lib/jpeg.ts";
-import { COUNT, makeJpeg, makePng, plan, seed } from "../scripts/seed-demo.ts";
+import { DEFAULTS } from "../lib/limits.ts";
+import { COUNT, makePng, photo, plan, seed } from "../scripts/seed-demo.ts";
 import { TOKEN, setup } from "./helpers.ts";
 
 describe("seed-demo", () => {
@@ -19,11 +19,20 @@ describe("seed-demo", () => {
     expect(a.filter((p) => p.status === "ready").every((p) => p.note)).toBe(true);
   });
 
-  it("generates a valid PNG and a JPEG the server's stripper accepts", () => {
+  it("draws deterministic PNG screens, phone and web sized, well inside the image limit", () => {
     const png = makePng(4, 4, () => [1, 2, 3]);
     expect([...png.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const jpg = makeJpeg(24, 16, (x, y) => x * 40 + y * 20);
-    expect(stripJpeg(jpg).length).toBe(jpg.length); // nothing to strip, structure walks cleanly to EOI
+    const size = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset); return [v.getUint32(16), v.getUint32(20)]; };
+    const phone = photo(0, 0), web = photo(0, 1);
+    expect(size(phone.bytes)).toEqual([720, 1560]);
+    expect(size(web.bytes)).toEqual([1280, 800]);
+    expect(photo(0, 0).bytes).toEqual(phone.bytes);
+    expect(photo(2, 0).bytes).not.toEqual(phone.bytes);
+    for (const p of [phone, web, photo(5, 2), photo(9, 1)]) {
+      expect(p.type).toBe("image/png");
+      expect(p.bytes.length).toBeGreaterThan(8_000); // a flat or blank image would compress far smaller
+      expect(p.bytes.length).toBeLessThan(DEFAULTS.MAX_IMAGE_BYTES);
+    }
   });
 
   it("seeds 120 letters through the admin API into an empty database, twice safe for the project", async () => {

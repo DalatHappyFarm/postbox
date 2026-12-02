@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Postbox does not work the way the README says.
+description: Something in Postbox does not work the way the docs say.
 labels: [bug]
 body:
   - type: markdown

@@ -27,7 +27,7 @@ const btn = (label, { cls = "", ic = "", key = "", title = "", click } = {}) => 
   if (ic) b.append(icon(ic));
   b.append(el("span", "", label));
   if (key) b.append(el("kbd", "", key));
-  if (title) b.title = title;
+  if (title || key) b.title = key ? `${title || label} (${key})` : title;
   if (click) b.addEventListener("click", click);
   return b;
 };
@@ -302,6 +302,7 @@ function rowEl(i) {
   const li = el("li", `row${i.status === "new" ? " unread" : ""}${picked.has(i.id) ? " picked" : ""}`);
   li.dataset.id = i.id;
   if (i.id === S.letter) li.setAttribute("aria-current", "true");
+  if (i.status === "new") { const d = el("span", "dot"); d.setAttribute("role", "img"); d.setAttribute("aria-label", "Unread"); d.title = "Unread"; li.append(d); }
   const cb = el("label", "cb"); const ck = el("input"); ck.type = "checkbox"; ck.checked = picked.has(i.id);
   ck.setAttribute("aria-label", `Select letter ${i.id}`);
   ck.addEventListener("click", (e) => { e.stopPropagation(); pick(i.id, e.shiftKey); });
@@ -319,13 +320,15 @@ function rowEl(i) {
   first.href = encodeHash({ ...S, letter: i.id });
   r1.append(first, el("span", "when", relativeTime(i.created_at)));
   const r2 = el("div", "r2");
-  r2.append(el("span", "box", boxName(i.project)), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
   if (i.status !== "new") r2.append(statusPill(i));
   const p = prio(i.priority); if (p) r2.append(p);
-  for (const l of (i.labels || []).slice(0, 3)) r2.append(el("span", "lbl", l));
-  if ((i.labels || []).length > 3) r2.append(el("span", "lbl more", `+${i.labels.length - 3}`));
+  r2.append(el("span", "box", boxName(i.project)), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
   const meta = [i.screen, buildLabel(i), i.platform].filter(Boolean).join(" · ");
-  body.append(r1, r2, el("div", "r3", meta));
+  const r3 = el("div", "r3");
+  if (meta) r3.append(el("span", "", meta));
+  for (const l of (i.labels || []).slice(0, 3)) r3.append(el("span", "lbl", l));
+  if ((i.labels || []).length > 3) r3.append(el("span", "lbl more", `+${i.labels.length - 3}`));
+  body.append(r1, r2, r3);
   li.append(body);
   li.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openLetter(i.id, true); });
   if (i.attachment_count) seen.observe(li);
@@ -660,18 +663,19 @@ function paintLetter(fresh = false) {
   wrap.dataset.id = i.id;
 
   const head = el("div", "l-head");
-  const back = btn("Letters", { cls: "back", ic: "back", click: () => (S.triage ? exitTriage() : closeLetter()) });
+  const back = btn("Letters", { cls: "back ghost", ic: "back", click: () => (S.triage ? exitTriage() : closeLetter()) });
   back.setAttribute("aria-label", S.triage ? "Leave triage" : "Back to the letters");
-  const copy = btn("Copy for agent", { cls: "copy", ic: "copy", title: "Copy this letter as a brief for the agent", click: () => copyText(brief(i), "Brief copied") });
+  const copy = btn("Copy for agent", { cls: "copy ghost", ic: "copy", title: "Copy this letter as a brief for the agent", click: () => copyText(brief(i), "Brief copied") });
   copy.setAttribute("aria-label", "Copy for agent");
-  head.append(back, el("h2", "", `#${i.id} · ${boxName(i.project)}`), statusPill(i), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
-  if (i.source === "web") head.append(el("span", "kind", "added by hand"));
-  head.append(el("span", "spacer"), copy);
+  const idLine = el("div", "l-id");
+  idLine.append(el("h2", "", `#${i.id} · ${boxName(i.project)}`), statusPill(i), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
+  if (i.source === "web") idLine.append(el("span", "kind", "added by hand"));
+  head.append(back, idLine, copy);
 
   const photo = i.attachment_count ? photoArea(i) : null;
 
-  const text = el("div", "l-text-wrap");
-  text.append(...textBlock(i));
+  const said = textBlock(i);
+  const text = el("div", "l-evidence");
   const dl = contextList(i);
   if (i.marks?.length) {
     // Numbered like the red frames the widget drew on the screenshot.
@@ -704,7 +708,9 @@ function paintLetter(fresh = false) {
   const decide = decisionBlock(i, keepText);
   const side = el("div", "l-side");
   side.append(text, decide);
-  wrap.append(head, ...(photo ? [photo] : []), side);
+  const saidBox = said.length ? el("div", "l-said") : null;
+  saidBox?.append(...said);
+  wrap.append(head, ...(saidBox ? [saidBox] : []), ...(photo ? [photo] : []), side);
   pane.replaceChildren(wrap);
   if (fresh) { pane.scrollTop = 0; $("announce").textContent = `Letter ${i.id}: ${firstLine(i.text)}${S.triage ? `. ${Math.max(0, tri.total - tri.done)} left` : ""}`; }
   if (hadFocus) $("decision")?.focus();
@@ -813,6 +819,7 @@ function decisionBlock(i, keepText) {
   PRIORITIES.forEach((p) => {
     const b = el("button"); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(i.priority === p.n));
     b.append(el("kbd", "", String(p.n + 1)), document.createTextNode(p.label));
+    b.title = `${p.label} (${p.n + 1})`;
     b.addEventListener("click", () => setPriority(p.n));
     pg.append(b);
   });
@@ -848,7 +855,7 @@ function decisionBlock(i, keepText) {
     btn("Done", { ic: "check", key: "e", click: () => decide("done") }),
     btn("Back to unread", { ic: "back", key: "u", click: () => decide("unread") }),
     btn("Undo", { ic: "undo", key: "z", click: doUndo }),
-    btn("Delete", { cls: "del", ic: "trash", key: "#", title: "Delete this letter and its photos (test letters, spam); Undo for 5 seconds", click: () => deleteLetters([i.id]) }),
+    btn("Delete", { cls: "del", ic: "trash", key: "#", title: "Delete this letter and its photos; Undo for 5 seconds", click: () => deleteLetters([i.id]) }),
   );
   rest.append(row, lrow, more);
   sec.append(rest);
@@ -1276,6 +1283,7 @@ window.addEventListener("pagehide", saveDraft);
 paintTheme();
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 for (const k of document.querySelectorAll(".mod")) k.textContent = mac ? "Cmd" : "Ctrl";
+$("n-save").title = `Add letter (${mac ? "Cmd" : "Ctrl"}+Enter)`;
 
 /* ---------- sign in on a phone: a one-time code as a QR code ---------- */
 

@@ -1,6 +1,9 @@
 # Agent guide
 
-How a coding agent works the letters that the owner decided.
+How a coding agent works the letters that the owner decided, and the exact shape of a brief and of the `--json` output.
+
+[Back to the README](../README.md) · [All docs](README.md)
+
 The owner reads and triages the letters in the dashboard; the agent only sees what the owner marked **Ready** and only touches it through the `postbox` CLI.
 
 ## The loop

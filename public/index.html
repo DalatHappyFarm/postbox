@@ -62,18 +62,18 @@
   <header class="top">
     <a class="brand" href="#/" id="brand" aria-label="Postbox, all mail"><img class="mark" src="/brand/mark.png" alt="" width="179" height="203"><svg class="wordmark" viewBox="0 0 336.53 78" aria-hidden="true"><use href="#wordmark"/></svg></a>
     <span class="spacer"></span>
-    <button id="triage-btn" class="strong" type="button" title="Triage the oldest unread letters (t)"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Start triage</span><kbd>t</kbd></button>
-    <button id="new-btn" class="primary" type="button" title="Add a letter by hand (n)"><svg aria-hidden="true"><use href="#i-plus"/></svg><span>New letter</span><kbd>n</kbd></button>
-    <button id="pair" class="icon" type="button" aria-label="Sign in on your phone" title="Sign in on your phone"><svg aria-hidden="true"><use href="#i-phone"/></svg></button>
-    <button id="help" class="icon" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg aria-hidden="true"><use href="#i-help"/></svg></button>
-    <button id="theme" class="icon" type="button" aria-label="Switch to dark theme" title="Switch theme"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
-    <button id="signout" class="ghost" type="button" aria-label="Sign out"><svg aria-hidden="true"><use href="#i-out"/></svg><span>Sign out</span></button>
+    <button id="triage-btn" type="button" title="Triage the oldest unread letters (t)"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Start triage</span></button>
+    <button id="new-btn" class="primary" type="button" title="Add a letter by hand (n)"><svg aria-hidden="true"><use href="#i-plus"/></svg><span>New letter</span></button>
+    <button id="pair" class="icon ghost" type="button" aria-label="Sign in on your phone" title="Sign in on your phone"><svg aria-hidden="true"><use href="#i-phone"/></svg></button>
+    <button id="help" class="icon ghost" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg aria-hidden="true"><use href="#i-help"/></svg></button>
+    <button id="theme" class="icon ghost" type="button" aria-label="Switch to dark theme" title="Switch theme"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+    <button id="signout" class="icon ghost" type="button" aria-label="Sign out" title="Sign out"><svg aria-hidden="true"><use href="#i-out"/></svg></button>
   </header>
   <div id="tbar" class="tbar" hidden>
     <strong>Triage</strong>
     <div class="prog" role="progressbar" aria-label="Triage progress" aria-valuemin="0" aria-valuemax="100"><i id="tprog"></i></div>
     <span id="tsum" class="small"></span>
-    <button id="texit" type="button" class="ghost">Exit triage <kbd>Esc</kbd></button>
+    <button id="texit" type="button" class="ghost" title="Exit triage (Esc)">Exit triage <kbd>Esc</kbd></button>
   </div>
   <div class="shell" id="shell">
     <nav id="rail" aria-label="Mailboxes and filters"></nav>
@@ -150,7 +150,7 @@
       </div>
     </details>
     <p id="n-error" class="error" role="alert" hidden></p>
-    <div class="actions"><button type="button" id="n-cancel">Cancel <kbd>Esc</kbd></button><button type="submit" class="primary" id="n-save">Add letter <kbd class="mod">Ctrl</kbd><kbd>Enter</kbd></button></div>
+    <div class="actions"><button type="button" id="n-cancel" title="Cancel (Esc)">Cancel</button><button type="submit" class="primary" id="n-save" title="Add letter (Ctrl+Enter)">Add letter</button></div>
   </form>
 </dialog>
 
@@ -161,7 +161,7 @@
     <div class="search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="dup-q" type="search" placeholder="Search by text or #id" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="dup-list"></div>
     <ul id="dup-list" class="dup-list" role="listbox" aria-label="Matching letters"></ul>
     <p id="dup-msg" class="msg small" role="status"></p>
-    <div class="actions"><span class="small muted"><kbd>Up</kbd> <kbd>Down</kbd> move, <kbd>Enter</kbd> choose</span><button type="button" id="dup-cancel">Cancel <kbd>Esc</kbd></button></div>
+    <div class="actions"><span class="small muted"><kbd>Up</kbd> <kbd>Down</kbd> move, <kbd>Enter</kbd> choose</span><button type="button" id="dup-cancel" title="Cancel (Esc)">Cancel</button></div>
   </div>
 </dialog>
 
@@ -188,6 +188,7 @@
         <dt><kbd>/</kbd></dt><dd>Search</dd>
         <dt><kbd>t</kbd></dt><dd>Start or leave triage</dd>
         <dt><kbd>n</kbd></dt><dd>New letter</dd>
+        <dt><kbd>Cmd</kbd> <kbd>Enter</kbd></dt><dd>Add the letter (in New letter)</dd>
         <dt><kbd>g</kbd> <kbd>i</kbd></dt><dd>All mail</dd>
       </dl>
       <dl class="keylist">
