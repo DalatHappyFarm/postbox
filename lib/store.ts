@@ -23,8 +23,8 @@ export type ListQuery = {
   label: string | null; source: string | null; text: string | null; sort: "new" | "old" | "priority"; cursor: { priority: number | null; id: number } | null; limit: number;
 };
 export type Counts = { status: { status: string; n: number }[]; screen: { screen: string; n: number }[] };
-/** `undefined` leaves a field alone. `dup` is the letter it duplicates, or null to clear the pointer. */
-export type LetterPatch = { status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null };
+/** `undefined` leaves a field alone. `dup` is the letter it duplicates, or null to clear the pointer. `from`: change the letter only while it has this status. */
+export type LetterPatch = { status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null; from?: string };
 export type BulkPatch = { status?: string; priority?: number | null; add: string[]; remove: string[] };
 
 export type Store = {
@@ -33,8 +33,14 @@ export type Store = {
   /** Submits in the last `ageMs`, by device, by address and by mailbox. */
   rateCounts(reporter: string, ip: string, projectId: number, ageMs: number): Promise<{ device: number; ip: number; project: number }>;
   logSubmit(projectId: number, reporter: string, ip: string): Promise<void>;
-  /** Drops submit log rows older than `logAgeMs` and closed letters not touched for `closedAgeMs`. */
-  prune(logAgeMs: number, closedAgeMs: number): Promise<void>;
+  /**
+   * Housekeeping, at most `limit` letters per kind of work: drops submit log rows older than `logAgeMs`, deletes closed letters not
+   * touched for `closedAgeMs`, and picks letters older than `imageAgeMs` whose images are not deleted yet. `keys` are the R2 objects
+   * to delete; `purged` are the picked letters, to hand to `markPurged` once that delete worked.
+   */
+  prune(p: { logAgeMs: number; closedAgeMs: number; imageAgeMs: number; limit: number }): Promise<{ keys: string[]; purged: number[] }>;
+  /** Records that the images of these letters are deleted from R2 (the rows stay, so a brief shows the images as gone). */
+  markPurged(ids: number[]): Promise<void>;
   insertLetter(l: LetterInsert): Promise<number>;
   /** Writes the attachment rows and sets thumb_key and attachment_count in one step. */
   attachImages(id: number, images: AttachmentInsert[], thumbKey: string | null): Promise<void>;
@@ -45,7 +51,7 @@ export type Store = {
   letter(id: number): Promise<Row | null>;
   /** What the duplicate rules need: the letter, the one it would point at, and whether others already point at the letter. */
   duplicateCheck(id: number, target: number): Promise<{ me: Row | null; target: Row | null; meHasDups: boolean }>;
-  /** False when the letter does not exist. Throws DbInvalid when a check refuses the value. */
+  /** False when the letter does not exist (or, with `p.from`, has another status). Throws DbInvalid when a check refuses the value. */
   patch(id: number, p: LetterPatch): Promise<boolean>;
   /** Ready to In progress in one statement; `status` is the current status when it was not claimed (null: no such letter). */
   claim(id: number): Promise<{ claimed: boolean; status: string | null }>;
@@ -62,6 +68,14 @@ export type Store = {
   newPair(codeHash: string, ttlMs: number): Promise<string>;
   /** Deletes the code; true when it existed and had not expired. */
   claimPair(codeHash: string): Promise<boolean>;
+  /** Stores the hash of a phone's token; `label` is what the dashboard shows for it. */
+  newDevice(tokenHash: string, label: string | null): Promise<void>;
+  /** The id of the phone that holds this token, or null; sets its last_used_at when that is older than `touchAfterMs`. */
+  deviceSeen(tokenHash: string, touchAfterMs: number): Promise<number | null>;
+  /** Signed-in phones, oldest first; never the token hash. */
+  devices(): Promise<Row[]>;
+  /** Signs the phone out; false when it does not exist. */
+  deleteDevice(id: number): Promise<boolean>;
   setOrigins(slug: string, origins: string[]): Promise<Row | null>;
   /** Throws DbConflict when the slug exists. */
   createProject(slug: string, name: string, publicKey: string): Promise<void>;
@@ -75,3 +89,10 @@ export type Store = {
 };
 
 export const likeEscape = (s: string) => s.replace(/[\\%_]/g, "\\$&");
+
+/** The result of `prune`: `rows` are letters to purge (id, thumb_key, and one r2_key per attachment, from a left join); `closedKeys` are the images of the letters it deleted. */
+export function collectImages(closedKeys: string[], rows: Row[]): { keys: string[]; purged: number[] } {
+  const keys = new Set(closedKeys);
+  for (const r of rows) for (const k of [r.thumb_key, r.r2_key]) if (k) keys.add(k);
+  return { keys: [...keys], purged: [...new Set<number>(rows.map((r) => r.id))] };
+}

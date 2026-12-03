@@ -373,6 +373,14 @@ dialog::backdrop{background:var(--ov)}
 .qr .ph{padding:16px;text-align:center}
 #pair-left{text-align:center;margin:0 0 12px;font-variant-numeric:tabular-nums}
 @media(pointer:coarse),(max-width:699px){#pair{display:none}}
+.pair h3{margin:20px 0 4px;font:400 11px/16px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--mu)}
+.devs{list-style:none;margin:0;padding:0}
+.devs li{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--bd)}
+.devs li:first-child{border-top:0}
+.devs .who{flex:1;min-width:0;display:grid}
+.devs .who b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.devs .small-btn{flex:none}
+#pair-devs-msg{margin:4px 0 0}#pair-devs-msg:empty{display:none}
 .sheet h2{margin:0 0 16px;font:600 18px/24px var(--display)}
 .keycols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 32px}
 .keylist{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0 0 16px;align-items:center;align-content:start}

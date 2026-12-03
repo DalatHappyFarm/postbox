@@ -1,7 +1,7 @@
 // Cloudflare D1 (SQLite) backend of the Store; the schema is db/d1/*.sql. Only the D1 API is used: prepare().bind(), all(), batch().
 // A batch runs in one transaction (SQLite has no data-modifying CTEs), and one statement binds at most 100 values,
 // so a list of ids goes in as one JSON string read with json_each.
-import { DbConflict, DbInvalid, likeEscape, type Project, type Row, type Store } from "./store.ts";
+import { DbConflict, DbInvalid, collectImages, likeEscape, type Project, type Row, type Store } from "./store.ts";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** The time `ms` ago as the ISO text the columns hold; text order is time order. A negative `ms` is in the future. */
@@ -51,11 +51,22 @@ export function d1Store(db: D1Database): Store {
     async logSubmit(projectId, reporter, ip) {
       await run("insert into submit_log (project_id, reporter_hash, ip_hash) values (?, ?, ?)", projectId, reporter, ip);
     },
-    async prune(logAgeMs, closedAgeMs) {
-      await batch([
+    async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
+      // One batch (one transaction): the keys are read before the delete (the attachment rows go with the letters).
+      const old = "select id from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < ? order by id limit ?";
+      const closed = [iso(closedAgeMs), limit];
+      const [, keys, , rows] = await batch([
         st("delete from submit_log where created_at < ?", iso(logAgeMs)),
-        st("delete from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < ?", iso(closedAgeMs)),
+        st(`select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where f.id in (${old}) and f.images_purged_at is null
+          union all select thumb_key from feedback where id in (${old}) and thumb_key is not null and images_purged_at is null`, ...closed, ...closed),
+        st(`delete from feedback where id in (${old})`, ...closed),
+        st(`select f.id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
+          where f.id in (select id from feedback where created_at < ? and images_purged_at is null and attachment_count > 0 order by id limit ?)`, iso(imageAgeMs), limit),
       ]);
+      return collectImages(keys.results.map((r) => r.k), rows.results);
+    },
+    async markPurged(ids) {
+      await run(`update feedback set images_purged_at = ${NOW} where id in (select value from json_each(?))`, JSON.stringify(ids));
     },
     async insertLetter(l) {
       const r = await one(`insert into feedback (project_id, kind, text, text_lc, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail)
@@ -144,7 +155,8 @@ export function d1Store(db: D1Database): Store {
       if (typeof p.dup === "number") set("duplicate_of = ?", p.dup);
       else if (p.dup === null || (p.status !== null && p.status !== "duplicate")) set("duplicate_of = null");
       set(`updated_at = ${NOW}`);
-      return (await all(`update feedback set ${sets.join(", ")} where id = ? returning id`, ...v, id)).length > 0;
+      const from = p.from === undefined ? [] : [p.from];
+      return (await all(`update feedback set ${sets.join(", ")} where id = ?${from.length ? " and status = ?" : ""} returning id`, ...v, id, ...from)).length > 0;
     },
     async claim(id) {
       const rows = await all(`update feedback set status = 'doing', updated_at = ${NOW} where id = ? and status = 'ready' returning id`, id);
@@ -204,6 +216,20 @@ export function d1Store(db: D1Database): Store {
     async claimPair(codeHash) {
       const r = await one("delete from pair_codes where code_hash = ? returning expires_at", codeHash);
       return !!r && r.expires_at > iso(0);
+    },
+    async newDevice(tokenHash, label) {
+      await run("insert into devices (token_hash, label) values (?, ?)", tokenHash, label);
+    },
+    async deviceSeen(tokenHash, touchAfterMs) {
+      const r = await one("select id, last_used_at from devices where token_hash = ?", tokenHash);
+      if (r && r.last_used_at < iso(touchAfterMs)) await run(`update devices set last_used_at = ${NOW} where id = ?`, r.id);
+      return r?.id ?? null;
+    },
+    async devices() {
+      return all("select id, label, created_at, last_used_at from devices order by id");
+    },
+    async deleteDevice(id) {
+      return (await all("delete from devices where id = ? returning id", id)).length > 0;
     },
     async setOrigins(slug, origins) {
       const r = await one("update projects set allowed_origins = ? where slug = ? returning slug, name, public_key, allowed_origins, created_at", JSON.stringify(origins), slug);

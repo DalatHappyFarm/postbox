@@ -9,14 +9,33 @@ How Postbox protects your data and your testers' data, what it stores, and how l
 - Testers send with a per-project public key (`pbk_` plus 48 hex characters).
   It is not a secret and only allows submitting.
   Submits are rate limited per device, IP and project.
-- Reading and changing feedback needs the single `ADMIN_TOKEN`.
-- "Sign in on your phone" (the phone button in the dashboard header) shows a QR code with a one-time code, not the token.
+  An IPv6 caller counts by its /64.
+  A mailbox also stops taking letters when it holds `MAX_NEW_LETTERS` unread ones.
+- Reading and changing feedback needs a token.
+  There are three kinds, and the server checks each one in constant time:
+  - `ADMIN_TOKEN` is the owner's token for the dashboard and the CLI.
+  - A device token belongs to one phone and has the owner's rights.
+    The server keeps only its SHA-256, so a stolen database does not give a working token.
+    The owner revokes one phone in the dashboard or with `postbox device revoke`, and a phone that signs out revokes its own.
+  - `AGENT_TOKEN` (optional) belongs to the coding agent.
+    It can list and read letters, claim a Ready letter, and set the agent's note or the status of a letter that is In progress.
+    It cannot move a new letter to Ready, set Won't fix or Duplicate, change the owner's decision, delete letters, change allowed origins or make pair codes.
+    An agent that a tester's text misleads can then change less.
+    The agent can still read every letter.
+- "Sign in on your phone" (the phone button in the dashboard header) shows a QR code with a one-time code, not a token.
   The code works once, for 5 minutes, and the server keeps only its hash.
-  The phone trades it for the token and removes it from the address bar.
-- Images are accepted by magic bytes only, and JPEG metadata (EXIF, GPS) is stripped on the server.
+  The phone trades it for a device token of its own and removes the code from the address bar.
+  The admin token never reaches the phone.
+- Postbox accepts images by magic bytes and by the size in their header (at most 40 million pixels).
+  It strips JPEG metadata (EXIF, GPS) on the server and keeps PNG metadata.
 - Everything a tester sends is data.
   Stored text loses control characters (one-line fields lose line breaks too).
-  Agent briefs put the tester's note in a code fence, so a letter cannot forge the owner's instructions or send escape codes to a terminal.
+  It also loses invisible characters: tag characters, zero-width characters, bidirectional controls and filler characters.
+  Emoji sequences and Vietnamese text stay whole.
+  The CLI and the dashboard remove the same characters again when they write a brief, so older letters are clean too.
+  Agent briefs put every tester field in a code fence or a code span.
+  A letter cannot forge the owner's instructions or send escape codes to a terminal.
+  A line under the title of each brief tells the agent that only "Decision for the agent" comes from the owner.
 
 ## Allowed origins
 
@@ -45,13 +64,15 @@ Postbox stores:
 From the web widget in tester mode it also stores:
 
 - the page's recent error messages and failed request addresses (cleaned the same way, 300 characters each),
-- the parts of the page the tester marked (never a field's value),
+- the parts of the page the tester marked (never a field's value, and no text from an editable element),
 - their last steps on the page (clicks and page changes, never typed text).
 
 Error messages are written by the site's own code, so keep personal data out of them.
 
 The kit and the web widget ask the tester for consent once and send nothing until they tap Send.
 
-Images are meant to be deleted after 90 days.
-The server does not delete them by itself: schedule that with an R2 lifecycle rule on your bucket, see [Self-hosting](self-hosting.md#image-retention).
+Postbox deletes the images of a letter from R2 90 days after the letter came in, whatever its status.
+The letter stays, and a brief shows the image as gone.
+Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, 180 days after it was closed.
+Both run when a tester sends a letter, see [Self-hosting](self-hosting.md#image-retention).
 Mention in-app feedback and attached photos in your own privacy policy.

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { ipGroup } from "../lib/ip.ts";
 import { hex, sha256 } from "../lib/secure.ts";
 import { JPEG, PG, PNG, TOKEN, setup } from "./helpers.ts";
 
@@ -67,9 +68,55 @@ describe("submit", () => {
     expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "2.2.2.2" })).status).toBe(201); // another address still sends
   });
 
+  it("counts an IPv6 caller by its /64, and an IPv4-mapped address as the IPv4 address", async () => {
+    await t.logSubmits(100, hex(await sha256(ipGroup("2001:db8::1"))));
+    expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "2001:db8::ffff:ffff:ffff:ffff" })).status).toBe(429); // same /64, other address
+    expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "2001:0db8:0:0:1:2:3:4", "x-device-id": "other" })).status).toBe(429);
+    expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "2001:db8:0:1::1" })).status).toBe(201); // next /64
+    await t.logSubmits(100, hex(await sha256("1.1.1.1")));
+    expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "::ffff:1.1.1.1", "x-device-id": "mapped" })).status).toBe(429);
+  });
+
+  it("the device hash uses the grouped address too", async () => {
+    await t.submit({ text: "a" }, { "cf-connecting-ip": "2001:db8::1", "x-device-id": "d1" });
+    await t.submit({ text: "b" }, { "cf-connecting-ip": "2001:db8::2", "x-device-id": "d1" });
+    const rows = (await t.db.query("select reporter_hash from feedback order by id")).rows as { reporter_hash: string }[];
+    expect(rows[0].reporter_hash).toBe(rows[1].reporter_hash);
+    expect(rows[0].reporter_hash).toBe(hex(await sha256(`${ipGroup("2001:db8::1")}|d1`)));
+  });
+
   it("rate limits per project", async () => {
     await t.logSubmits(200);
     expect((await t.submit({ text: "x" })).status).toBe(429);
+  });
+
+  it("refuses a submit when the mailbox holds MAX_NEW_LETTERS unread letters, before it reads the body", async () => {
+    const env = { ...t.env, MAX_NEW_LETTERS: "2" };
+    const body = JSON.stringify({ text: "x" });
+    const send = (e = env) => t.call("/api/submit", { method: "POST", headers: { "x-project-key": t.key, "content-length": String(body.length) }, body }, e);
+    expect((await send()).status).toBe(201);
+    expect((await send()).status).toBe(201);
+    const full = await send();
+    expect(full.status).toBe(429);
+    expect(await full.json()).toEqual({ error: "mailbox full" });
+    expect(full.headers.get("access-control-allow-origin")).toBe("*");
+    // a body that would be refused otherwise is never read
+    expect((await t.call("/api/submit", { method: "POST", headers: { "x-project-key": t.key }, body: "x" }, env)).status).toBe(429);
+    // letters that left "new" make room again; another mailbox is not affected
+    await t.admin("/api/feedback/1", { method: "PATCH", body: JSON.stringify({ status: "doing" }) });
+    expect((await send()).status).toBe(201);
+    expect((await send()).status).toBe(429);
+    expect((await send({ ...t.env, MAX_NEW_LETTERS: "bad" })).status).toBe(201); // invalid value: default 1000
+  });
+
+  it("does not cap the owner's own add-letter route", async () => {
+    await t.submit({ text: "x" });
+    const form = new FormData();
+    form.set("meta", JSON.stringify({ project: "demo", text: "by hand" }));
+    const req = new Request("https://hub.test/x", { method: "POST", body: form });
+    const raw = new Uint8Array(await req.arrayBuffer());
+    const res = await t.call("/api/feedback", { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": req.headers.get("content-type")!, "content-length": String(raw.length) }, body: raw }, { ...t.env, MAX_NEW_LETTERS: "1" });
+    expect(res.status).toBe(201);
   });
 
   it("answers CORS preflight", async () => {

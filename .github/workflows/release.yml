@@ -34,6 +34,8 @@ jobs:
   publish:
     needs: check
     runs-on: ubuntu-latest
+    # npm trusts only this environment, which accepts only main.
+    environment: npm
     permissions:
       contents: read
       id-token: write

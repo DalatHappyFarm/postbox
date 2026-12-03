@@ -30,6 +30,17 @@ describe("stripJpeg", () => {
     expect(has(out, 0xe1)).toBe(false);
     expect(out.length).toBe(dirty.length - 6);
   });
+  it("refuses a frame header that claims more than 40 million pixels, or none", () => {
+    const sized = (w: number, h: number) => {
+      const j = jpeg();
+      j.set([h >> 8, h & 255, w >> 8, w & 255], j.findIndex((x, k) => x === 0xff && j[k + 1] === 0xc0) + 5);
+      return j;
+    };
+    expect(() => stripJpeg(sized(8000, 5000))).not.toThrow();
+    expect(() => stripJpeg(sized(8001, 5000))).toThrow("image has too many pixels");
+    expect(() => stripJpeg(sized(65535, 65535))).toThrow("image has too many pixels");
+    expect(() => stripJpeg(sized(0, 10))).toThrow("invalid jpeg");
+  });
   it("rejects malformed input", () => {
     expect(() => stripJpeg(Uint8Array.from([1, 2, 3, 4]))).toThrow("invalid jpeg");
     expect(() => stripJpeg(jpeg().subarray(0, 20))).toThrow("invalid jpeg"); // truncated

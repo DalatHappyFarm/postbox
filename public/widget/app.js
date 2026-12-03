@@ -4,7 +4,7 @@
 import {
   STRINGS, DEFAULT_LIMITS, MAX_EDGE, JPEG_QUALITY, THUMB_EDGE, THUMB_QUALITY,
   pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, resizeDims,
-  errText, pushLog, logsForSend, cssPath, openingTag, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
+  errText, pushLog, logsForSend, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
 } from "./lib.js";
 
 const KINDS = ["bug", "idea", "other"];
@@ -374,9 +374,9 @@ function inMask(el) {
   return false;
 }
 
-/** Visible text on one line; nothing for a form field, for anything inside a masked part or for an element holding one. */
+/** Visible text on one line; nothing for a form field or editable element, for anything inside a masked part or for an element holding one. */
 function visibleText(el, max) {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || inMask(el) || el.querySelector("[data-postbox-mask]")) return "";
+  if (holdsInput(el) || inMask(el) || el.querySelector("[data-postbox-mask]")) return "";
   // A container's innerText includes its masked parts; textContent also has hidden and script text, so only SVG uses it.
   return (el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }

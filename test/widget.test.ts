@@ -1,5 +1,8 @@
 import { describe as group, expect, it } from "vitest";
-import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary } from "../public/widget/lib.js";
+import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary } from "../public/widget/lib.js";
+// Fake tokens built from parts, so secret scanners do not flag a literal token in the source.
+const FAKE_JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
+const SHORT_JWT = ["eyJhbGciOiJIUzI1NiJ9", "abc", "def"].join(".");
 
 const LANGS = Object.keys(STRINGS) as (keyof typeof STRINGS)[];
 
@@ -73,6 +76,43 @@ group("web widget helpers", () => {
     expect(cleanUrl("https://a.vn/" + "x".repeat(3000))!.length).toBe(2000);
   });
 
+  it("redacts query names that look secret, with or without separators, but not look-alikes", () => {
+    const names = ["reset", "invite", "magic", "link", "magic_link", "magic-link", "sessionid", "sessionId", "session_id", "sid", "credential", "X-Amz-Credential", "hash", "nonce", "state", "otp", "otp_code", "jwt", "auth", "authToken", "ticket", "sig",
+      "accesstoken", "refresh_token", "idToken", "apikey", "api-key", "password", "passwd", "user[email]", "useremail", "client_secret", "oobCode"];
+    for (const k of names) expect(cleanUrl(`https://a.test/x?${encodeURIComponent(k)}=v1`), k).toBe(`https://a.test/x?${new URLSearchParams({ [k]: "redacted" })}`);
+    for (const k of ["linkedin", "hashtag", "keyword", "promocode", "utm_source", "estate", "authority", "mystate", "q", "page", "t", "reference", "sort"]) expect(cleanUrl(`https://a.test/x?${k}=v1`), k).toBe(`https://a.test/x?${k}=v1`);
+    expect(cleanUrl("https://a.test/x?a=1&reset=2&a=3&reset=4")).toBe("https://a.test/x?a=1&reset=redacted&a=3");
+  });
+
+  it("redacts query values that look like an email address, a JWT or a long random token, whatever the name", () => {
+    const jwt = FAKE_JWT;
+    expect(cleanUrl(`https://a.test/x?q=john%40example.com&next=${jwt}&r=Kf93LmQp0Zx7TnV2aB8c&b=Bearer+${jwt}&c=9f2c1a7be44d0a1c3f5e&d=aB3-dE5_fG7hJ9kL1mN3pQ`))
+      .toBe("https://a.test/x?q=redacted&next=redacted&r=redacted&b=redacted&c=redacted&d=redacted");
+    expect(cleanUrl("https://a.test/x?q=ao+dai&city=da-lat&n=12&uuid=3f2b8c1e-9d4a-4b7e-8c2d-1a2b3c4d5e6f&ref=a@b&note=email+me&v=1.2.3")).toBe("https://a.test/x?q=ao+dai&city=da-lat&n=12&uuid=3f2b8c1e-9d4a-4b7e-8c2d-1a2b3c4d5e6f&ref=a%40b&note=email+me&v=1.2.3");
+  });
+
+  it("replaces a path segment that looks like a secret with :id and keeps slugs, numbers and UUIDs", () => {
+    const jwt = SHORT_JWT;
+    expect(cleanUrl("https://a.test/reset-password/9f2c1a7be44d0a1c3f5e?next=/home")).toBe("https://a.test/reset-password/:id?next=%2Fhome");
+    expect(cleanUrl(`https://a.test/auth/callback/${jwt}`)).toBe("https://a.test/auth/callback/:id");
+    expect(cleanUrl("https://a.test/share/Kf93LmQp0Zx7TnV2aB8c")).toBe("https://a.test/share/:id");
+    expect(cleanUrl("https://a.test/s/aB3-dE5_fG7hJ9kL1mN3pQ/x")).toBe("https://a.test/s/:id/x");
+    expect(cleanUrl("https://a.test/users/jane%40example.com/edit")).toBe("https://a.test/users/:id/edit");
+    expect(cleanUrl("https://a.test/r/01HZX3J5K8M9N2P4Q6R7S8T9V0")).toBe("https://a.test/r/:id");
+    for (const ok of ["/reset-password", "/order-history", "/blog/top-10-homestay-da-lat-2024", "/blog/Top-10-Homestay-Da-Lat-2024", "/orders/12345", "/u/3f2b8c1e-9d4a-4b7e-8c2d-1a2b3c4d5e6f/settings", "/s%E1%BA%A3n-ph%E1%BA%A9m/ca-phe", "/static/chunk-3f9a1b2c4d5e6f7a8b9c.js", "/v1.2.3/docs"])
+      expect(cleanUrl(`https://a.test${ok}`), ok).toBe(`https://a.test${ok}`);
+  });
+
+  it("cleans the path and the query of a #/ route too, and still drops any other fragment", () => {
+    expect(cleanUrl("https://a.test/#/reset/9f2c1a7be44d0a1c3f5e?token=abc&tab=1")).toBe("https://a.test/#/reset/:id?token=redacted&tab=1");
+    expect(cleanUrl("https://a.test/#!/orders/12?invite=x&sessionid=y")).toBe("https://a.test/#!/orders/12?invite=redacted&sessionid=redacted");
+    for (const frag of ["#access_token=abc&state=1", `#id_token=${SHORT_JWT}`, "#state=x&code=y", "#token=abc", "#reviews"]) expect(cleanUrl(`https://a.test/cb${frag}`), frag).toBe("https://a.test/cb");
+  });
+
+  it("sends no address for mailto:, tel: or anything that is not http(s), so an href cannot carry one", () => {
+    for (const u of ["mailto:jane@example.com", "tel:+84901234567", "javascript:void(0)", "data:text/plain,hi", "blob:https://a.test/3f2b8c1e"]) expect(cleanUrl(u), u).toBeNull();
+  });
+
   it("names the screen after the path with ids folded, so letters group by page", () => {
     expect(normalizeScreen("/")).toBe("/");
     expect(normalizeScreen("/orders/12345/")).toBe("/orders/:id");
@@ -88,6 +128,11 @@ group("web widget helpers", () => {
     expect(normalizeScreen("/", "#!/cart")).toBe("/cart");
     expect(normalizeScreen("/", "#reviews")).toBe("/");
     expect(normalizeScreen("/" + "a".repeat(300)).length).toBe(200);
+    expect(normalizeScreen(`/auth/callback/${SHORT_JWT}`)).toBe("/auth/callback/:id"); // a token in the path must not reach the screen name either
+    expect(normalizeScreen("/s/aB3-dE5_fG7hJ9kL1mN3pQ")).toBe("/s/:id");
+    expect(normalizeScreen("/users/jane%40example.com")).toBe("/users/:id");
+    expect(normalizeScreen("/reset-password")).toBe("/reset-password");
+    expect(normalizeScreen("/app/", "#/reset/9f2c1a7be44d0a1c3f5e?token=x")).toBe("/app/reset/:id");
   });
 
   it("describes the browser, viewport and OS from the user agent", () => {
@@ -242,11 +287,31 @@ group("web widget helpers", () => {
 
   it("describes the element with safe attributes only, never a value", () => {
     expect(openingTag("BUTTON", [["class", "btn  primary"], ["value", "4111 1111"], ["type", "submit"], ["onclick", "pay()"], ["data-testid", "pay"], ["aria-label", 'say "hi"']]))
-      .toBe('<button class="btn primary" type="submit" data-testid="pay" aria-label="say &quot;hi&quot;">');
+      .toBe('<button class="btn primary" type="submit" data-testid="pay">');
     expect(openingTag("INPUT", [["name", "email"], ["value", "a@b.c"], ["type", "email"]])).toBe('<input name="email" type="email">');
+    // Free text can hold a name or an address: aria-label, title, alt, placeholder and value are never sent; a long data-* value is not a test id.
+    expect(openingTag("A", [["href", "https://a.test/u/42"], ["aria-label", "Account of Jane Doe jane@example.com"], ["title", "Sign out jane@example.com"], ["alt", "Jane"], ["placeholder", "Your email"], ["value", "x"], ["data-testid", "user-menu"]]))
+      .toBe('<a href="https://a.test/u/42" data-testid="user-menu">');
+    expect(openingTag("DIV", [["data-testid", "x".repeat(40)]])).toBe(`<div data-testid="${"x".repeat(40)}">`);
+    expect(openingTag("DIV", [["data-testid", "x".repeat(41)], ["class", "card"]])).toBe('<div class="card">');
+    expect(openingTag("DIV", [["data-testid", `${"x".repeat(40)} `]])).toBe(`<div data-testid="${"x".repeat(40)}">`); // the value is trimmed first
+    // Not in the list: nothing else goes along, however short.
+    expect(openingTag("DIV", [["data-user", "jane"], ["data-token", "abc"], ["onclick", "x()"]])).toBe("<div>");
     expect(shortName("BUTTON", "", ["btn", "primary", "big"])).toBe("button.btn.primary");
     expect(shortName("DIV", "cart", ["x"])).toBe("#cart");
     expect(shortName("DIV", ":r2:", ["hover:bg-red", "card"])).toBe("div.card");
+  });
+
+  it("reads no text from a form field, an editable element or an element that holds one", () => {
+    const el = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, isContentEditable: false, querySelector: () => null, ...extra });
+    for (const t of ["INPUT", "TEXTAREA", "SELECT"]) expect(holdsInput(el(t)), t).toBe(true);
+    expect(holdsInput(el("DIV", { isContentEditable: true }))).toBe(true); // contenteditable on it or an ancestor, "" and "plaintext-only" included
+    expect(holdsInput(el("DIV", { querySelector: (sel: string) => (sel.startsWith("[contenteditable]") ? {} : null) }))).toBe(true); // a wrapper around an editor
+    expect(holdsInput(el("BUTTON"))).toBe(false);
+    expect(holdsInput(el("svg", { isContentEditable: undefined }))).toBe(false);
+    let asked = "";
+    holdsInput(el("DIV", { querySelector: (sel: string) => { asked = sel; return null; } }));
+    expect(asked).toBe('[contenteditable]:not([contenteditable="false" i])'); // contenteditable="false" does not count
   });
 
   it("names a form field by its hand-written id, else its name attribute, else its tag and classes; keeps the last 10 steps", () => {

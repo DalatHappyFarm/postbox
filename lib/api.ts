@@ -1,5 +1,6 @@
 import { neon } from "@neondatabase/serverless";
-import { stripJpeg } from "./jpeg.ts";
+import { MAX_PIXELS, stripJpeg } from "./jpeg.ts";
+import { ipGroup } from "./ip.ts";
 import { readLimits, type Limits } from "./limits.ts";
 import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine } from "./context.ts";
 import { notifyNewLetter } from "./notify.ts";
@@ -16,7 +17,7 @@ export type R2 = {
   get(key: string, opts?: { onlyIf?: Headers }): Promise<{ body?: ReadableStream | null; httpEtag?: string } | null>;
   delete(keys: string | string[]): Promise<unknown>;
 };
-export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; SHOTS?: R2; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string } & { [K in keyof Limits]?: string | number };
+export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SHOTS?: R2; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string } & { [K in keyof Limits]?: string | number };
 /** Work that may finish after the response (Pages: ctx.waitUntil), and the fetch it uses; tests pass their own. */
 export type Deps = { wait: (p: Promise<unknown>) => void; fetch: typeof fetch };
 const DEFAULT_DEPS: Deps = { wait: () => {}, fetch: (...a) => fetch(...a) };
@@ -31,6 +32,14 @@ const MAX_META = 256 * 1024; // a full meta (note, 20 logs, 9 marks) is well und
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const PRUNE_LIMIT = 200; // letters per prune and kind of work, so one submit never does a big job
+export type Role = "admin" | "agent";
+const DEVICE_PREFIX = "pbd_";
+const FORBIDDEN = "forbidden for the agent token";
+// The agent token may read letters and images, claim a letter and PATCH one (patch() limits the fields and the status).
+const AGENT_STATUSES = ["new", "ready", "doing", "done"];
+const agentMay = (m: string, seg: string[]) =>
+  seg[0] === "feedback" && (m === "GET" || (m === "PATCH" && seg.length === 2) || (m === "POST" && seg.length === 3 && seg[2] === "claim"));
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -65,13 +74,23 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
     return submit(req, env, store, L, deps);
   }
 
-  if (!env.ADMIN_TOKEN) return fail(500, "misconfigured");
+  // An agent token equal to the admin token would grant the agent everything; refuse to serve.
+  if (!env.ADMIN_TOKEN || env.AGENT_TOKEN === env.ADMIN_TOKEN) return fail(500, "misconfigured");
   // Telegram's webhook proves itself with a secret header, checked in telegramUpdate.
   if (seg[0] === "telegram" && seg.length === 1 && m === "POST") return telegramUpdate(req, env, store, L.MAX_TEXT, deps.fetch);
-  // A phone trades a one-time code (shown as a QR code on the owner's computer) for the admin token.
-  if (seg[0] === "pair" && seg[1] === "claim" && seg.length === 2 && m === "POST") return claimPair(req, env, store);
+  // A phone trades a one-time code (shown as a QR code on the owner's computer) for a token of its own.
+  if (seg[0] === "pair" && seg[1] === "claim" && seg.length === 2 && m === "POST") return claimPair(req, store);
   const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
-  if (!bearer || !(await tokenOk(bearer, env.ADMIN_TOKEN))) return fail(401, "unauthorized");
+  let role: Role | null = null;
+  let device: number | null = null; // the paired phone that sent this request
+  if (bearer && (await tokenOk(bearer, env.ADMIN_TOKEN))) role = "admin";
+  else if (bearer && env.AGENT_TOKEN && (await tokenOk(bearer, env.AGENT_TOKEN))) role = "agent";
+  else if (bearer?.startsWith(DEVICE_PREFIX)) {
+    device = await store.deviceSeen(hex(await sha256(bearer)), HOUR);
+    if (device !== null) role = "admin"; // a paired phone is the owner's
+  }
+  if (!role) return fail(401, "unauthorized");
+  if (role === "agent" && !agentMay(m, seg)) return fail(403, FORBIDDEN);
 
   if (seg[0] === "projects" && seg.length === 1) {
     if (m === "GET") return projects(store);
@@ -79,6 +98,8 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
   }
   if (seg[0] === "projects" && seg.length === 2 && m === "PATCH") return patchProject(seg[1], req, store);
   if (seg[0] === "pair" && seg.length === 1 && m === "POST") return newPair(store);
+  if (seg[0] === "devices" && seg.length === 1 && m === "GET") return json((await store.devices()).map((d) => ({ ...d, current: d.id === device })));
+  if (seg[0] === "devices" && seg.length === 2 && m === "DELETE") return revokeDevice(seg[1], device, store);
   if (seg[0] === "telegram" && seg[1] === "connect" && seg.length === 2 && m === "POST") return connectTelegram(req, env, deps.fetch);
   if (seg[0] === "feedback") {
     if (seg.length === 1 && m === "GET") return list(new URL(req.url), store);
@@ -88,7 +109,7 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
     const id = /^\d{1,9}$/.test(seg[1] ?? "") ? Number(seg[1]) : null;
     if (seg.length >= 2 && id === null) return fail(404, "not found");
     if (seg.length === 2 && m === "GET") return one(id!, store);
-    if (seg.length === 2 && m === "PATCH") return patch(id!, req, store, L);
+    if (seg.length === 2 && m === "PATCH") return patch(id!, req, store, L, role);
     if (seg.length === 3 && seg[2] === "claim" && m === "POST") return claim(id!, store);
     if (m === "GET" && seg.length === 3 && seg[2] === "screenshot") return attachment(id!, 0, req, env, store);
     if (m === "GET" && seg.length === 3 && seg[2] === "thumb") return thumb(id!, req, env, store);
@@ -96,6 +117,8 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
   }
   return fail(404, "not found");
 }
+
+const clean = (v: string | null) => (v === null ? null : noteText(v));
 
 const str = (v: unknown, max: number): string | null | undefined =>
   v === undefined || v === null ? null : typeof v === "string" && v.length <= max ? oneLine(v) : undefined;
@@ -105,17 +128,28 @@ const sniff = (b: Uint8Array): { ext: string; mime: string } | null =>
   : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((x, i) => b[i] === x) ? { ext: "png", mime: "image/png" }
   : null;
 
+/** R2 deletes at most 1000 keys per call. */
+async function deleteKeys(shots: R2, keys: string[]) {
+  for (let i = 0; i < keys.length; i += 1000) await shots.delete(keys.slice(i, i + 1000));
+}
+
 type Img = { kind: "screenshot" | "photo"; bytes: Uint8Array; ext: string; mime: string };
 
-/** Type from magic bytes only; JPEG metadata (EXIF, GPS, ...) is stripped. Returns a status and message on failure. */
+/** Type from magic bytes, then the pixel count from the header; JPEG metadata (EXIF, GPS, ...) is stripped. Returns a status and message on failure. */
 function prepare(raw: Uint8Array, kind: Img["kind"]): Img | [number, string] {
   const t = sniff(raw);
   if (!t) return [415, "images must be jpeg or png"];
-  if (t.mime === "image/png") return { kind, bytes: raw, ...t };
+  if (t.mime === "image/png") {
+    // The IHDR chunk comes first: 4 bytes length, "IHDR", then width and height as 32-bit numbers.
+    const v = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    if (raw.length < 24 || v.getUint32(12) !== 0x49484452) return [415, "invalid png"];
+    const px = v.getUint32(16) * v.getUint32(20);
+    return px === 0 ? [415, "invalid png"] : px > MAX_PIXELS ? [415, "image has too many pixels"] : { kind, bytes: raw, ...t };
+  }
   try {
     return { kind, bytes: stripJpeg(raw), ...t };
-  } catch {
-    return [415, "invalid jpeg"];
+  } catch (e) {
+    return [415, e instanceof Error ? e.message : "invalid jpeg"]; // stripJpeg throws only its own messages
   }
 }
 
@@ -131,13 +165,16 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   // Before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
   if (!originAllowed(req.headers.get("origin"), project.allowed_origins)) return bad(403, "origin not allowed");
 
-  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  // An IPv6 caller owns a whole /64, so the address is grouped; otherwise one caller could rotate through 2^64 addresses.
+  const ip = ipGroup(req.headers.get("cf-connecting-ip") ?? "unknown");
   // ponytail: plain sha-256 of ip + device id, no secret salt; the hash only groups submits, add a salt if it is ever shown to anyone.
   // The device id comes from a header so the check needs no body; without it the limit is per ip.
   const reporter = hex(await sha256(`${ip}|${(req.headers.get("x-device-id") ?? "").slice(0, 200)}`));
   const ipHash = hex(await sha256(ip));
   const n = await store.rateCounts(reporter, ipHash, project.id, HOUR);
   if (n.device >= L.RATE_PER_DEVICE_HOUR || n.ip >= L.RATE_PER_IP_HOUR || n.project >= L.RATE_PER_PROJECT_HOUR) return bad(429, "rate limit exceeded");
+  // Letters in status new never expire, so a flood would fill the database until the owner moves letters out of new.
+  if ((await store.unreadCount(project.id)) >= L.MAX_NEW_LETTERS) return bad(429, "mailbox full");
   // ponytail: count-then-insert is not atomic, so a burst can overshoot the limit slightly; fine for a single-owner test tool.
   // Logged before the body is read, so malformed floods count too.
   await store.logSubmit(project.id, reporter, ipHash);
@@ -145,9 +182,12 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   const p = await parseLetter(req, env, L, bad);
   if (p instanceof Response) return p;
 
-  // Retention promised to users: handled items go 180 days after they were closed (images expire in R2 after 90 days).
-  // ponytail: runs on submit, so a project with no new feedback keeps old rows longer; move to a cron trigger if that matters.
-  await store.prune(DAY, 180 * DAY);
+  // Retention promised to users: images go 90 days after the letter came in, handled letters 180 days after they were closed.
+  // ponytail: runs on submit, 200 letters per kind of work at most, so a mailbox with no new feedback keeps old data longer; move to a cron trigger if that matters.
+  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: 180 * DAY, imageAgeMs: 90 * DAY, limit: PRUNE_LIMIT });
+  // After the response. A failed delete leaves the letters unmarked, so the next submit tries again.
+  if (keys.length && env.SHOTS) deps.wait(deleteKeys(env.SHOTS, keys).then(() => purged.length ? store.markPurged(purged) : undefined)
+    .catch((e) => console.error("image purge failed:", e instanceof Error ? e.message : "unknown")));
 
   const id = await saveLetter(env, store, project, p, "app", reporter);
   if (id === null) return bad(500, "could not store images");
@@ -340,7 +380,7 @@ const validLabels = (v: unknown): string[] | null =>
   Array.isArray(v) && v.length <= 8 && v.every((x) => typeof x === "string" && LABEL.test(x)) ? [...new Set(v as string[])] : null;
 const isPrio = (v: unknown) => v === null || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 3);
 
-async function patch(id: number, req: Request, store: Store, L: Limits) {
+async function patch(id: number, req: Request, store: Store, L: Limits, role: Role) {
   let b: Row;
   try {
     b = await req.json();
@@ -350,6 +390,9 @@ async function patch(id: number, req: Request, store: Store, L: Limits) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return fail(400, "invalid json");
   const has = (k: string) => b[k] !== undefined;
   if (!["status", "note", "agent_note", "priority", "labels", "duplicate_of"].some(has)) return fail(400, "status, note, agent_note, priority, labels or duplicate_of required");
+  // The agent token only reports on a letter it holds: never the owner's fields, never Won't fix or Duplicate.
+  const agent = role === "agent";
+  if (agent && (["note", "priority", "labels", "duplicate_of"].some(has) || (has("status") && !AGENT_STATUSES.includes(b.status)))) return fail(403, FORBIDDEN);
   if (has("status") && !STATUSES.includes(b.status)) return fail(400, "invalid status");
   for (const k of ["note", "agent_note"]) if (has(k) && b[k] !== null && (typeof b[k] !== "string" || b[k].length > L.MAX_TEXT)) return fail(400, `invalid ${k}`);
   if (has("priority") && !isPrio(b.priority)) return fail(400, "invalid priority");
@@ -371,14 +414,17 @@ async function patch(id: number, req: Request, store: Store, L: Limits) {
   try {
     found = await store.patch(id, {
       status: typeof dup === "number" ? "duplicate" : b.status ?? null,
-      ...(has("note") && { note: b.note }), ...(has("agent_note") && { agent_note: b.agent_note }), ...(has("priority") && { priority: b.priority }),
-      ...(labels && { labels }), ...(has("duplicate_of") && { dup }),
+      ...(has("note") && { note: clean(b.note) }), ...(has("agent_note") && { agent_note: clean(b.agent_note) }), ...(has("priority") && { priority: b.priority }),
+      ...(labels && { labels }), ...(has("duplicate_of") && { dup }), ...(agent && { from: "doing" }),
     });
   } catch (e) {
     if (e instanceof DbInvalid) return fail(400, "invalid value");
     throw e;
   }
-  if (!found) return fail(404, "not found");
+  if (!found) {
+    const cur = agent ? await store.letter(id) : null;
+    return cur ? json({ error: "not in progress", status: cur.status }, 409) : fail(404, "not found");
+  }
   return json(await store.letter(id));
 }
 
@@ -488,8 +534,8 @@ async function newPair(store: Store) {
   return json({ code, expires_at });
 }
 
-/** Trade a valid code for the admin token; the code is gone after this, used or not. */
-async function claimPair(req: Request, env: Env, store: Store) {
+/** Trade a valid code for a token of this phone; the code is gone after this, used or not. */
+async function claimPair(req: Request, store: Store) {
   let b: Row;
   try {
     b = await req.json();
@@ -498,7 +544,16 @@ async function claimPair(req: Request, env: Env, store: Store) {
   }
   if (typeof b?.code !== "string" || !/^[0-9a-f]{32}$/.test(b.code)) return fail(400, "invalid code");
   if (!(await store.claimPair(hex(await sha256(b.code))))) return fail(404, "this code has expired or was already used");
-  return json({ token: env.ADMIN_TOKEN }, 200, { "cache-control": "no-store" });
+  const token = DEVICE_PREFIX + hex(crypto.getRandomValues(new Uint8Array(32)));
+  await store.newDevice(hex(await sha256(token)), oneLine(req.headers.get("user-agent") ?? "").trim().slice(0, 100) || null);
+  return json({ token }, 200, { "cache-control": "no-store" });
+}
+
+/** `current` is the phone that sent the request (sign out); a number is another phone (revoke). */
+async function revokeDevice(which: string, current: number | null, store: Store) {
+  const id = which === "current" ? current : /^\d{1,9}$/.test(which) ? Number(which) : null;
+  if (id === null) return fail(404, which === "current" ? "this request does not use a paired phone token" : "not found");
+  return (await store.deleteDevice(id)) ? json({ revoked: id }) : fail(404, "not found");
 }
 
 /** Set a mailbox's allowed origins (the whole list; [] allows any origin). */

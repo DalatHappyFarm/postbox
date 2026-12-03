@@ -17,6 +17,9 @@ npm install -g @dalathappyfarm/postbox-cli
 postbox login https://<your-project>.pages.dev <ADMIN_TOKEN>
 ```
 
+You work as the owner with the `ADMIN_TOKEN`.
+A coding agent logs in with the `AGENT_TOKEN` instead, see [Agent guide](agent-guide.md#the-agent-token).
+
 From a clone of the repository instead:
 
 ```sh
@@ -44,6 +47,8 @@ postbox brief 42 43 [--json]          # markdown brief per letter: decision, age
 postbox show 42 [--json]              # one brief; --json is the raw letter
 postbox list [--project slug] [--status new,ready] [--kind k] [--priority 0-3|none] [--label l] [--screen s] [--source app|web] [--q text] [--sort new|old|priority] [--json]
 postbox add --project my-app --text "..." [--kind bug] [--screen Home] [--photo a.png --photo b.jpg]   # add a letter from the terminal
+postbox device list [--json]         # the phones signed in by QR code (admin token only)
+postbox device revoke 3               # sign phone 3 out; its token stops working (admin token only)
 postbox status 42 doing               # new | ready | doing | done | wont_fix
 postbox note 42 "reproduced on iOS 19"           # the agent's note; the owner's decision is kept
 postbox done 42 --note "fixed in build 78"       # Done, and the note says what changed and how it was checked
@@ -51,4 +56,5 @@ postbox done 42 --note "fixed in build 78"       # Done, and the note says what 
 
 `--json` shapes are documented in the [Agent guide](agent-guide.md#json-shapes-stable).
 Failures exit with code 1 and one line on stderr.
+With the agent token, a command that the agent may not run prints `403 forbidden for the agent token: this command needs the admin token`.
 `postbox add` checks on the client that every photo is a JPEG or PNG within the server limits before it uploads.

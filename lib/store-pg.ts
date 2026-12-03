@@ -1,5 +1,5 @@
 // Postgres backend of the Store (Neon over HTTP; PGlite in tests). `sql` is a tagged template with Postgres syntax.
-import { DbConflict, DbInvalid, likeEscape, type Row, type Store } from "./store.ts";
+import { DbConflict, DbInvalid, collectImages, likeEscape, type Row, type Store } from "./store.ts";
 
 export type Sql = (s: TemplateStringsArray, ...v: unknown[]) => Promise<Row[]>;
 
@@ -34,9 +34,22 @@ export function pgStore(raw: Sql): Store {
     async logSubmit(projectId, reporter, ip) {
       await sql`insert into submit_log (project_id, reporter_hash, ip_hash) values (${projectId}, ${reporter}, ${ip})`;
     },
-    async prune(logAgeMs, closedAgeMs) {
+    async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
       await sql`delete from submit_log where created_at < now() - make_interval(secs => ${secs(logAgeMs)}::float8)`;
-      await sql`delete from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < now() - make_interval(secs => ${secs(closedAgeMs)}::float8)`;
+      // One statement: the keys are read from the same snapshot as the delete (the attachment rows go with the letters).
+      const [closed] = await sql`with old as (
+          select id, thumb_key from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < now() - make_interval(secs => ${secs(closedAgeMs)}::float8)
+          order by id limit ${limit}),
+        keys as (select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where a.feedback_id in (select id from old) and f.images_purged_at is null
+          union all select thumb_key from feedback where id in (select id from old) and thumb_key is not null and images_purged_at is null),
+        gone as (delete from feedback where id in (select id from old) returning 1)
+        select coalesce((select json_agg(k) from keys), '[]'::json) as keys`;
+      const rows = await sql`select f.id::int as id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
+        where f.id in (select id from feedback where created_at < now() - make_interval(secs => ${secs(imageAgeMs)}::float8) and images_purged_at is null and attachment_count > 0 order by id limit ${limit})`;
+      return collectImages(closed.keys, rows);
+    },
+    async markPurged(ids) {
+      await sql`update feedback set images_purged_at = now() where id in (select x::bigint from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) x)`;
     },
     async insertLetter(l) {
       const [row] = await sql`
@@ -125,7 +138,7 @@ export function pgStore(raw: Sql): Store {
         duplicate_of = case when ${typeof dup === "number"}::boolean then ${typeof dup === "number" ? dup : null}::bigint
                             when ${dup === null || (status !== null && status !== "duplicate")}::boolean then null else duplicate_of end,
         updated_at = now()
-      where id = ${id} returning id`;
+      where id = ${id} and (${p.from ?? null}::text is null or status = ${p.from ?? null}::text) returning id`;
       return rows.length > 0;
     },
     async claim(id) {
@@ -191,6 +204,21 @@ export function pgStore(raw: Sql): Store {
     async claimPair(codeHash) {
       const rows = await sql`delete from pair_codes where code_hash = ${codeHash} returning expires_at > now() as fresh`;
       return rows.length > 0 && !!rows[0].fresh;
+    },
+    async newDevice(tokenHash, label) {
+      await sql`insert into devices (token_hash, label) values (${tokenHash}, ${label})`;
+    },
+    async deviceSeen(tokenHash, touchAfterMs) {
+      const [row] = await sql`with touch as (update devices set last_used_at = now()
+          where token_hash = ${tokenHash} and last_used_at < now() - make_interval(secs => ${secs(touchAfterMs)}::float8) returning 1)
+        select id::int as id from devices where token_hash = ${tokenHash}`;
+      return row?.id ?? null;
+    },
+    async devices() {
+      return sql`select id::int as id, label, created_at, last_used_at from devices order by id`;
+    },
+    async deleteDevice(id) {
+      return (await sql`delete from devices where id = ${id} returning id`).length > 0;
     },
     async setOrigins(slug, origins) {
       const [row] = await sql`update projects set allowed_origins = array(select jsonb_array_elements_text(${JSON.stringify(origins)}::jsonb))

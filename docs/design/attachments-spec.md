@@ -20,6 +20,7 @@ Set as plain `[vars]` in `wrangler.toml` (not secrets), read by the API with the
 | `MAX_TEXT` | 4000 | Note length |
 | `RATE_PER_DEVICE_HOUR` | 20 | Submits per device and IP per hour |
 | `RATE_PER_PROJECT_HOUR` | 200 | Submits per project per hour |
+| `MAX_NEW_LETTERS` | 1000 | Unread letters per project; a submit over it answers 429 `mailbox full` |
 
 `GET /api/limits` (public, no key, `cache-control: public, max-age=3600`) returns `{max_attachments, max_image_bytes, max_total_bytes, max_text, image_types: ["image/jpeg", "image/png"]}` so clients follow a change without a new app build.
 Client values never weaken the server: the server enforces every limit itself.
@@ -38,7 +39,7 @@ Rules, checked in this order, cheapest first:
 1. Project key valid, then rate limit, before reading the body.
 2. `Content-Length` present and at most `MAX_TOTAL_BYTES + MAX_THUMB_BYTES + 64 KB`; otherwise 411 or 413 without reading the body.
 3. Count of `screenshot` + `photo` files at most `MAX_ATTACHMENTS`; each at most `MAX_IMAGE_BYTES`; the sum at most `MAX_TOTAL_BYTES`.
-4. Type from magic bytes only (JPEG or PNG); the client's content type and file name are ignored.
+4. Type from magic bytes (JPEG or PNG); the client's content type and file name are ignored. The header must claim 1 to 40 million pixels (PNG: IHDR, JPEG: first SOF), otherwise 415.
 5. JPEG metadata stripped on the server (drop APP1 to APP15 and COM segments), so EXIF such as GPS location never reaches storage, even if a client forgets.
 6. R2 writes run in parallel; keys `<project-slug>/<feedback-id>/<n>.<ext>` and `<project-slug>/<feedback-id>/thumb.jpg`; any failure deletes what was written and the row.
 

@@ -1,8 +1,8 @@
 # Deploys the web app (dashboard, API, widget) to Cloudflare Pages when a push to main touches it.
 # Staging first, then production, each migrated right before its deploy; a staging that fails its
 # smoke test (scripts/deploy.sh) stops the run before production.
-# Needs the repository variable CLOUDFLARE_ACCOUNT_ID and the secrets CLOUDFLARE_API_TOKEN
-# (Account > Cloudflare Pages > Edit), DATABASE_URL_STAGING and DATABASE_URL_PRODUCTION.
+# Needs the repository variable CLOUDFLARE_ACCOUNT_ID and, in the environment "production", the secrets
+# CLOUDFLARE_API_TOKEN (Account > Cloudflare Pages > Edit), DATABASE_URL_STAGING and DATABASE_URL_PRODUCTION.
 # On D1, set the variables D1_DATABASE and D1_DATABASE_STAGING instead of the two secrets (the token also needs D1 > Edit).
 # Without CLOUDFLARE_ACCOUNT_ID (a fork, say) the job is skipped. Only the deploy and D1 migrate steps get the Cloudflare credentials. The Pages project and buckets are the names in wrangler.toml, or the optional variables PAGES_PROJECT, R2_BUCKET, R2_BUCKET_STAGING.
 name: Deploy
@@ -30,6 +30,8 @@ jobs:
   deploy:
     if: vars.CLOUDFLARE_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
+    # The secrets live in this environment, which accepts only main: a run from another branch gets none.
+    environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

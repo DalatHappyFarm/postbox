@@ -102,6 +102,7 @@ A maintainer does this step. You do not need to bump a version or deploy in your
 Bump `version` in `packages/cli/package.json` or `packages/react-native/package.json` and merge to `main`.
 The Release workflow (`.github/workflows/release.yml`) runs the checks and publishes every package whose version is not on npm yet.
 npm trusts that workflow through trusted publishing, so nobody logs in to npm and there is no token to renew.
+The publish job runs in the environment `npm`, which accepts only `main`, and npm trusts only that environment.
 
 **The web app.**
 Merge to `main`.

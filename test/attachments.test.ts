@@ -77,7 +77,7 @@ describe("multipart submit", () => {
   });
 
   it("enforces the per-image and the total cap", async () => {
-    const big = (n: number) => Uint8Array.from([...png(0), ...new Array(n - 8).fill(1)]);
+    const big = (n: number) => Uint8Array.from([...png(0), ...new Array(n - png(0).length).fill(1)]);
     const env = { ...t.env, MAX_IMAGE_BYTES: "1000", MAX_TOTAL_BYTES: "1500" };
     const form = async (sizes: number[]) => {
       const f = new FormData();
@@ -106,6 +106,31 @@ describe("multipart submit", () => {
     expect((await t.submitForm(meta, [{ field: "thumb", bytes: png() }])).status).toBe(415); // thumb must be jpeg
     expect(t.store.size).toBe(0);
     expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
+  });
+
+  it("rejects an image that claims too many pixels, or none, by its header", async () => {
+    const jpegSized = (w: number, h: number) => {
+      const j = jpeg();
+      j.set([h >> 8, h & 255, w >> 8, w & 255], j.findIndex((x, k) => x === 0xff && j[k + 1] === 0xc0) + 5); // SOF0: precision, height, width
+      return j;
+    };
+    const status = async (bytes: Uint8Array, field = "photo") => (await t.submitForm(meta, [{ field, bytes }])).status;
+    // 8000 x 5000 is the limit (40 million pixels)
+    expect(await status(png(0, 8000, 5000))).toBe(201);
+    expect(await status(jpegSized(8000, 5000))).toBe(201);
+    for (const [w, h] of [[8001, 5000], [60000, 60000], [0xffffffff, 0xffffffff]]) expect(await status(png(0, w, h)), `png ${w}x${h}`).toBe(415);
+    for (const [w, h] of [[8001, 5000], [65535, 65535]]) expect(await status(jpegSized(w, h)), `jpeg ${w}x${h}`).toBe(415);
+    for (const [w, h] of [[0, 100], [100, 0]]) {
+      expect(await status(png(0, w, h)), `png ${w}x${h}`).toBe(415);
+      expect(await status(jpegSized(w, h)), `jpeg ${w}x${h}`).toBe(415);
+    }
+    expect(await status(png().subarray(0, 20))).toBe(415); // signature and a cut header
+    expect(await status(Uint8Array.from([...png(0).subarray(0, 12), 0x74, 0x45, 0x58, 0x74, ...png(0).subarray(16)]))).toBe(415); // first chunk is not IHDR
+    expect(await status(jpegSized(60000, 60000), "thumb")).toBe(415);
+    const res = await t.submit({ text: "x", screenshot: Buffer.from(png(0, 60000, 60000)).toString("base64") }); // JSON path
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({ error: "image has too many pixels" });
+    expect(t.store.size).toBe(2); // only the two accepted images
   });
 
   it("rejects a bad form: missing meta, string where a file belongs", async () => {

@@ -3,8 +3,8 @@
 //   the agent and moves the letter to Ready. Every change has an Undo button.
 // - /next shows the oldest unread letter, so the owner can work through the inbox from the phone.
 // Telegram calls POST /api/telegram with a secret header (set by POST /api/telegram/connect, derived from ADMIN_TOKEN),
-// and only the chat in TELEGRAM_CHAT_ID is listened to. Texts are plain (no parse mode): nothing a tester typed can
-// add formatting or links.
+// and only the owner is listened to: the private chat in TELEGRAM_CHAT_ID, where the chat id is the owner's user id. A group is
+// refused, because anyone in it could decide letters. Texts are plain (no parse mode): nothing a tester typed can add formatting or links.
 import type { Row, Store } from "./store.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
 
@@ -85,11 +85,12 @@ export async function telegramUpdate(req: Request, env: TgEnv, store: Store, max
     return ok();
   }
   const dashboard = new URL(req.url).origin;
-  const mine = (chat: Row | undefined) => chat && String(chat.id) === String(env.TELEGRAM_CHAT_ID);
+  // The chat and the sender must both be the owner. The sender check matters in a group, where the chat id is shared by every member.
+  const mine = (chat: Row | undefined, from: Row | undefined) => !!chat && String(chat.id) === String(env.TELEGRAM_CHAT_ID) && String(from?.id) === String(env.TELEGRAM_CHAT_ID);
 
   const q = u.callback_query;
   if (q) {
-    if (!mine(q.message?.chat)) return ok();
+    if (!mine(q.message?.chat, q.from)) return ok();
     const answer = (text: string) => tg(env, "answerCallbackQuery", { callback_query_id: q.id, text }, fetchFn);
     const data = String(q.data ?? "");
     const m = /^(w):(\d{1,9})$|^(u):(\d{1,9}):([a-z_]+)$|^(n)$/.exec(data);
@@ -114,7 +115,7 @@ export async function telegramUpdate(req: Request, env: TgEnv, store: Store, max
   }
 
   const msg = u.message;
-  if (!msg || !mine(msg.chat)) return ok();
+  if (!msg || !mine(msg.chat, msg.from)) return ok();
   const say = (text: string, extra: object = {}) => tg(env, "sendMessage", { chat_id: msg.chat.id, text, reply_parameters: { message_id: msg.message_id }, ...extra }, fetchFn);
   const text = typeof msg.text === "string" ? msg.text.trim() : "";
   const replied = msg.reply_to_message;
@@ -136,6 +137,8 @@ export async function telegramUpdate(req: Request, env: TgEnv, store: Store, max
 /** POST /api/telegram/connect (admin): points the bot's webhook at this Postbox and sets its commands. */
 export async function connectTelegram(req: Request, env: TgEnv, fetchFn: typeof fetch): Promise<Response> {
   if (!configured(env) || !env.ADMIN_TOKEN) return Response.json({ error: "set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first" }, { status: 400 });
+  // Group, supergroup and channel ids are negative; a private chat has your user id, which is positive.
+  if (!/^\d+$/.test(env.TELEGRAM_CHAT_ID!)) return Response.json({ error: "TELEGRAM_CHAT_ID must be your private chat with the bot (a positive number); a group would let its members decide letters" }, { status: 400 });
   const url = `${new URL(req.url).origin}/api/telegram`;
   await tg(env, "setWebhook", { url, secret_token: await webhookSecret(env.ADMIN_TOKEN), allowed_updates: ["message", "callback_query"] }, fetchFn);
   await tg(env, "setMyCommands", { commands: [{ command: "next", description: "The oldest unread letter" }, { command: "help", description: "How deciding here works" }] }, fetchFn);

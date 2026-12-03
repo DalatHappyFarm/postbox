@@ -7,7 +7,6 @@ import type { Row, Store } from "../lib/store.ts";
 import { openD1 } from "./d1-shim.ts";
 
 export const TOKEN = "test-admin-token";
-export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]).toString("base64");
 
 /** The database under test: `POSTBOX_DB=d1` (set by the d1 project of vitest.config.ts) or Postgres. */
 export const BACKEND: "pg" | "d1" = process.env.POSTBOX_DB === "d1" ? "d1" : "pg";
@@ -70,7 +69,7 @@ async function d1Backend(): Promise<Backend> {
 export async function setup() {
   const { db, store: dbStore, statements, age, insertFeedback, jsonBytes } = await (PG ? pgBackend() : d1Backend());
   const store = new Map<string, Uint8Array>();
-  const hooks = { failPut: (_key: string) => false };
+  const hooks = { failPut: (_key: string) => false, failDelete: () => false };
   const shots: R2 = {
     async put(k, v) {
       if (hooks.failPut(k)) throw new Error("r2 down");
@@ -83,7 +82,10 @@ export async function setup() {
       if (opts?.onlyIf?.get("if-none-match") === httpEtag) return { httpEtag };
       return { body: new Response(v as BodyInit).body, httpEtag };
     },
-    async delete(keys) { for (const k of [keys].flat()) store.delete(k); },
+    async delete(keys) {
+      if (hooks.failDelete()) throw new Error("r2 down");
+      for (const k of [keys].flat()) store.delete(k);
+    },
   };
   const env: Env = { DATABASE_URL: "x", ADMIN_TOKEN: TOKEN, SHOTS: shots };
   /** Work handed to waitUntil (notifications); `settle()` waits for it. Outgoing fetches go to `sent` and answer `reply`. */
@@ -139,5 +141,10 @@ export function jpeg(extra: Uint8Array[] = [], tail: number[] = []): Uint8Array 
   return Uint8Array.from(parts.flat());
 }
 export const exifSegment = (): Uint8Array => Uint8Array.from([0xff, 0xe1, 0, 14, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x47, 0x50, 0x53, 1, 2, 3]); // "Exif" + fake GPS bytes
-export const png = (n = 16): Uint8Array => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(n).fill(7)]);
+/** The signature and an IHDR chunk header with the size (`w` x `h`), then `n` filler bytes; no real image data. */
+export const png = (n = 16, w = 1, h = 1): Uint8Array => {
+  const u32 = (x: number) => [x >>> 24, (x >>> 16) & 255, (x >>> 8) & 255, x & 255];
+  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...u32(w), ...u32(h), ...new Array(n).fill(7)]);
+};
+export const PNG = Buffer.from(png(1)).toString("base64");
 export const JPEG = Buffer.from(jpeg()).toString("base64");

@@ -32,7 +32,8 @@ After `postbox telegram connect` you can also decide letters in the chat:
 Telegram calls `POST /api/telegram` with a secret header derived from `ADMIN_TOKEN`.
 There is no extra secret to keep.
 Run `postbox telegram connect` again after you change the token.
-Only the chat in `TELEGRAM_CHAT_ID` is listened to.
+Only you are listened to: the private chat in `TELEGRAM_CHAT_ID`, and only messages and buttons from your own Telegram account.
+Postbox ignores everyone else.
 
 Postbox sends the message after the response (`waitUntil`), so it never slows a submit.
 A Telegram failure is only logged, without the token.
@@ -42,7 +43,10 @@ A Telegram failure is only logged, without the token.
 1. In Telegram, open @BotFather, send `/newbot` and keep the token it gives you.
 2. Open your new bot, press Start and send it any message.
 3. Find your chat id: `curl -s https://api.telegram.org/bot<TOKEN>/getUpdates` and read `message.chat.id`.
-   A group works too: add the bot to it and send a message there.
+   Use the private chat with the bot.
+   Do not use a group: anyone in a group could decide letters, so Postbox does not accept a group.
+   The id of a private chat is a positive number (your Telegram user id).
+   `postbox telegram connect` refuses an id that is not.
 4. `npx wrangler pages secret put TELEGRAM_BOT_TOKEN --project-name <your-project>`, the same for `TELEGRAM_CHAT_ID`, then redeploy.
 5. `postbox telegram connect` (with the CLI logged in to production) to decide letters from the chat. Before it, the bot only sends messages.
 
