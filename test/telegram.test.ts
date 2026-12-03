@@ -46,6 +46,13 @@ describe("Telegram webhook", () => {
     expect(calls("editMessageText")[0].text).toBe(`${said.text}\n\n↩ Undone: #2 is Unread again`);
   });
 
+  it("a decision typed in Telegram is found by search in any case, accents included", async () => {
+    await hook(reply(2, "Sửa NGAY nút Đăng nhập"));
+    const found = async (q: string) => ((await (await t.admin(`/api/feedback?q=${encodeURIComponent(q)}`)).json()) as any).items.map((i: any) => i.id);
+    for (const q of ["sửa ngay", "SỬA NGAY", "đăng nhập", "ĐĂNG NHẬP"]) expect(await found(q), q).toEqual([2]);
+    expect(await found("sua ngay")).toEqual([]);
+  });
+
   it("reopening a closed letter by reply says what it was; a letter that is gone, an empty or too long reply are explained", async () => {
     await t.db.query("update feedback set status = 'done' where id = 3");
     await hook(reply(3, "Do it again, the toast is back"));
@@ -120,8 +127,8 @@ describe("marks in the letter message", () => {
   });
 
   it("/next counts the marks of the letter it shows, the single element of an older widget as one", async () => {
-    await t.db.query(`update feedback set marks = '[{"type":"element","selector":"#a"},{"type":"area","selector":"main"},{"type":"element","selector":"#b"}]'::jsonb where id = 1`);
-    await t.db.query(`update feedback set element = '{"selector": "#x"}'::jsonb where id = 2`);
+    await t.db.query(`update feedback set marks = '[{"type":"element","selector":"#a"},{"type":"area","selector":"main"},{"type":"element","selector":"#b"}]' where id = 1`);
+    await t.db.query(`update feedback set element = '{"selector": "#x"}' where id = 2`);
     const next = async () => { await hook(press("n")); return calls("sendMessage").at(-1).text.split("\n")[1]; };
     expect(await next()).toBe("Idea · web · 3 marks");
     await t.db.query("update feedback set status = 'ready' where id = 1");

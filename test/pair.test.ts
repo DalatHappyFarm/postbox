@@ -20,13 +20,13 @@ describe("sign in on a phone (pair codes)", () => {
     expect(ok.headers.get("cache-control")).toBe("no-store");
     expect(await ok.json()).toEqual({ token: TOKEN });
     expect((await claim(code)).status).toBe(404); // once only
-    expect((await t.db.query("select count(*)::int as n from pair_codes")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from pair_codes")).rows[0]).toEqual({ n: 0 });
   });
 
   it("refuses expired, unknown and malformed codes; making a code needs the admin token and clears old ones", async () => {
     const t = await setup();
     const { code } = (await (await t.admin("/api/pair", { method: "POST", body: "{}" })).json()) as { code: string };
-    await t.db.query("update pair_codes set expires_at = now() - interval '1 second'");
+    await t.age("pair_codes", "expires_at", 1000);
     const claim = (body: string) => t.call("/api/pair/claim", { method: "POST", body });
     const expired = await claim(JSON.stringify({ code }));
     expect(expired.status).toBe(404);
@@ -34,8 +34,9 @@ describe("sign in on a phone (pair codes)", () => {
     expect((await claim(JSON.stringify({ code: "0".repeat(32) }))).status).toBe(404);
     for (const body of ["nope", "{}", JSON.stringify({ code: "ABC" }), JSON.stringify({ code: "g".repeat(32) })]) expect((await claim(body)).status, body).toBe(400);
     expect((await t.call("/api/pair", { method: "POST", body: "{}" })).status).toBe(401);
-    await t.db.query("insert into pair_codes values ('old', now() - interval '1 hour')");
+    await t.db.query("insert into pair_codes (code_hash, expires_at) values ('old', '2000-01-01T00:00:00.000Z')");
+    await t.age("pair_codes", "expires_at", 3_600_000, "code_hash = 'old'");
     await t.admin("/api/pair", { method: "POST", body: "{}" });
-    expect((await t.db.query("select count(*)::int as n from pair_codes where code_hash = 'old'")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from pair_codes where code_hash = 'old'")).rows[0]).toEqual({ n: 0 });
   });
 });

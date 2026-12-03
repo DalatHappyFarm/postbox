@@ -133,8 +133,10 @@ describe("page context on submit", () => {
     expect(r.status).toBe(201);
     const { id } = (await r.json()) as { id: number };
     expect(((await (await t.admin(`/api/feedback/${id}`)).json()) as any).marks).toEqual(marks);
-    const { rows } = await t.db.query<{ size: number }>(`select octet_length(marks::text)::int as size from feedback where id = ${id}`);
-    expect(rows[0].size).toBe(47_142); // over the 40,000 that 0009 allowed, under the 60,000 of 0013
+    const size = await t.jsonBytes("marks", id);
+    expect(size).toBeGreaterThan(40_000); // over the 40,000 that 0009 allowed, under the 60,000 of 0013
+    expect(size).toBeLessThan(60_000);
+    expect(size).toBe(t.kind === "pg" ? 47_142 : Buffer.byteLength(JSON.stringify(marks))); // jsonb::text adds a space after every colon and comma
     const old = (await (await t.submitForm({ text: "old widget", platform: "web", element: { selector: "#pay", text: "Pay" } })).json()) as { id: number };
     expect(((await (await t.admin(`/api/feedback/${old.id}`)).json()) as any).marks).toEqual([{ type: "element", selector: "#pay", text: "Pay" }]);
   });
@@ -166,7 +168,7 @@ describe("page context on submit", () => {
   it("reads letters stored with the single element before marks existed", async () => {
     const t = await setup();
     const { id } = (await (await t.submitForm({ text: "stored before marks", platform: "web" })).json()) as { id: number };
-    await t.sql`update feedback set element = ${JSON.stringify({ selector: "#pay", html: "<button id=\"pay\">" })}::jsonb where id = ${id}`;
+    await t.db.query(`update feedback set element = '${JSON.stringify({ selector: "#pay", html: "<button id=\"pay\">" })}' where id = ${id}`);
     expect(((await (await t.admin(`/api/feedback/${id}`)).json()) as any).marks).toEqual([{ type: "element", selector: "#pay", html: "<button id=\"pay\">" }]);
   });
 });

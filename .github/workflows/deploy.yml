@@ -3,7 +3,8 @@
 # smoke test (scripts/deploy.sh) stops the run before production.
 # Needs the repository variable CLOUDFLARE_ACCOUNT_ID and the secrets CLOUDFLARE_API_TOKEN
 # (Account > Cloudflare Pages > Edit), DATABASE_URL_STAGING and DATABASE_URL_PRODUCTION.
-# Without the variable (a fork, say) the job is skipped. Only the deploy steps get the Cloudflare credentials. The Pages project and buckets are the names in wrangler.toml, or the optional variables PAGES_PROJECT, R2_BUCKET, R2_BUCKET_STAGING.
+# On D1, set the variables D1_DATABASE and D1_DATABASE_STAGING instead of the two secrets (the token also needs D1 > Edit).
+# Without CLOUDFLARE_ACCOUNT_ID (a fork, say) the job is skipped. Only the deploy and D1 migrate steps get the Cloudflare credentials. The Pages project and buckets are the names in wrangler.toml, or the optional variables PAGES_PROJECT, R2_BUCKET, R2_BUCKET_STAGING.
 name: Deploy
 
 on:
@@ -41,9 +42,17 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - name: Migrate staging
+        if: vars.D1_DATABASE_STAGING == ''
         run: pnpm db:migrate
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL_STAGING }}
+      - name: Migrate staging (D1)
+        if: vars.D1_DATABASE_STAGING != ''
+        run: npx wrangler d1 migrations apply "$D1_DATABASE_STAGING" --remote --env preview
+        env:
+          D1_DATABASE_STAGING: ${{ vars.D1_DATABASE_STAGING }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy staging
         run: bash scripts/deploy.sh staging
         env:
@@ -53,9 +62,17 @@ jobs:
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           R2_BUCKET_STAGING: ${{ vars.R2_BUCKET_STAGING }}
       - name: Migrate production
+        if: vars.D1_DATABASE == ''
         run: pnpm db:migrate
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL_PRODUCTION }}
+      - name: Migrate production (D1)
+        if: vars.D1_DATABASE != ''
+        run: npx wrangler d1 migrations apply "$D1_DATABASE" --remote
+        env:
+          D1_DATABASE: ${{ vars.D1_DATABASE }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Deploy production
         run: bash scripts/deploy.sh main
         env:

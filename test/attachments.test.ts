@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigrations } from "../lib/migrate.ts";
-import { exifSegment, jpeg, png, setup } from "./helpers.ts";
+import { PG, exifSegment, jpeg, png, setup } from "./helpers.ts";
 
 let t: Awaited<ReturnType<typeof setup>>;
 beforeEach(async () => { t = await setup(); });
@@ -64,7 +64,7 @@ describe("multipart submit", () => {
     const files = [{ field: "screenshot", bytes: png() }, ...[1, 2, 3, 4].map(() => ({ field: "photo", bytes: png() }))];
     expect((await t.submitForm(meta, files)).status).toBe(413);
     expect((await t.submitForm(meta, files.slice(0, 4))).status).toBe(201);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 1 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 1 });
     // the limit follows the variable
     const form = new FormData();
     form.set("meta", JSON.stringify(meta));
@@ -105,7 +105,7 @@ describe("multipart submit", () => {
     expect((await t.submitForm(meta, [{ field: "photo", bytes: Uint8Array.from([0xff, 0xd8, 0xff, 1, 2]) }])).status).toBe(415); // jpeg magic, broken body
     expect((await t.submitForm(meta, [{ field: "thumb", bytes: png() }])).status).toBe(415); // thumb must be jpeg
     expect(t.store.size).toBe(0);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
   });
 
   it("rejects a bad form: missing meta, string where a file belongs", async () => {
@@ -128,8 +128,8 @@ describe("multipart submit", () => {
     const res = await t.submitForm(meta, [{ field: "photo", bytes: png() }, { field: "photo", bytes: png() }, { field: "thumb", bytes: jpeg() }]);
     expect(res.status).toBe(500);
     expect(t.store.size).toBe(0);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
-    expect((await t.db.query("select count(*)::int as n from attachments")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from attachments")).rows[0]).toEqual({ n: 0 });
   });
 });
 
@@ -145,7 +145,7 @@ describe("check order", () => {
   });
 
   it("rate limit answers 429 without reading the body", async () => {
-    await t.db.query("insert into submit_log (project_id, reporter_hash) select 1, 'h' || g from generate_series(1, 200) g");
+    await t.logSubmits(200);
     const req = unreadable(headers({ "x-project-key": t.key }));
     expect((await t.call("/api/submit", req)).status).toBe(429);
     expect(req.bodyUsed).toBe(false);
@@ -172,9 +172,10 @@ describe("JSON path", () => {
   it("still works and stores the screenshot as attachment 0", async () => {
     const png64 = Buffer.from(png()).toString("base64");
     const fid = await id(await t.submit({ text: "old kit", screenshot: png64 }));
-    const row = (await t.db.query("select position, kind, r2_key, content_type from attachments where feedback_id = $1", [fid])).rows;
+    const row = (await t.db.query(`select position, kind, r2_key, content_type from attachments where feedback_id = ${fid}`)).rows;
     expect(row).toEqual([{ position: 0, kind: "screenshot", r2_key: `demo/${fid}/0.png`, content_type: "image/png" }]);
-    expect((await t.db.query("select attachment_count, screenshot_key from feedback where id = $1", [fid])).rows[0]).toEqual({ attachment_count: 1, screenshot_key: null });
+    expect((await t.db.query(`select attachment_count from feedback where id = ${fid}`)).rows[0]).toEqual({ attachment_count: 1 });
+    if (t.kind === "pg") expect((await t.db.query(`select screenshot_key from feedback where id = ${fid}`)).rows[0]).toEqual({ screenshot_key: null }); // the legacy column; the D1 schema does not have it
   });
 });
 
@@ -205,7 +206,7 @@ describe("admin attachment endpoints", () => {
   });
 });
 
-describe("migration 0002", () => {
+describe.skipIf(!PG)("migration 0002", () => {
   it("copies existing screenshot_key rows as attachment 0 on a database that already has 0001 data", async () => {
     const db = new PGlite();
     const mdb = { query: async (text: string, params?: unknown[]) => (params ? db.query(text, params) : { rows: (await db.exec(text)).flatMap((r) => r.rows) }) };
@@ -228,6 +229,6 @@ describe("migration 0002", () => {
       { id: 3, n: 0, thumb_key: null, screenshot_key: null },
     ]);
     await db.query("delete from feedback where id = 1"); // cascade
-    expect((await db.query("select count(*)::int as n from attachments")).rows[0]).toEqual({ n: 1 });
+    expect((await db.query("select cast(count(*) as int) as n from attachments")).rows[0]).toEqual({ n: 1 });
   });
 });

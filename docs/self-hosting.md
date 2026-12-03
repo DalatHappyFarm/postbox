@@ -8,9 +8,24 @@ How to run your own Postbox: set it up, configure it, deploy it from CI, develop
 
 - Node 22.18 or newer and pnpm.
 - A Cloudflare account (Pages Functions and R2).
-- A Postgres database. A free Neon project works.
+- A database: Cloudflare D1, or Postgres (a free Neon project works). See [Choose a database](#choose-a-database).
 
-Postbox runs on Cloudflare Pages Functions, Neon Postgres (or any Postgres) and Cloudflare R2, and fits in the free tiers for a small team.
+Postbox runs on Cloudflare Pages Functions, a D1 or Postgres database and Cloudflare R2, and fits in the free tiers for a small team.
+
+## Choose a database
+
+Postbox works the same on both databases.
+The API, the dashboard, the CLI and the tests do not change.
+
+| | Cloudflare D1 | Postgres (Neon or any other) |
+|---|---|---|
+| Accounts | Only Cloudflare | Cloudflare and a Postgres provider |
+| Connection | A binding in `wrangler.toml`, no secret | The secret `DATABASE_URL` |
+| Schema | `db/d1/`, applied by `wrangler d1 migrations apply` | `db/migrations/`, applied by `pnpm db:migrate` |
+| Good for | The simplest setup | Teams that already run Postgres, or want its tools |
+
+Postbox uses D1 when the binding `DB` exists, and Postgres otherwise.
+To change the database of a running Postbox, you must move the data yourself: there is no migration tool between the two.
 
 ## Setup
 
@@ -27,14 +42,41 @@ npx wrangler pages project create postbox --production-branch main
 npx wrangler r2 bucket create postbox-shots
 npx wrangler r2 bucket create postbox-shots-staging
 
-# 2. Secrets (generate the admin token with: openssl rand -hex 32)
-npx wrangler pages secret put DATABASE_URL --project-name postbox
+# 2. Admin token (generate it with: openssl rand -hex 32)
 npx wrangler pages secret put ADMIN_TOKEN --project-name postbox
+```
 
-# 3. Database schema (DATABASE_URL in the environment, never committed)
-DATABASE_URL='postgres://...' pnpm db:migrate
+Then set up one database: D1 or Postgres.
 
-# 4. Deploy
+**D1.** Create the database. The command prints its `database_id`.
+
+```sh
+npx wrangler d1 create postbox
+```
+
+Add the binding to `wrangler.toml`, then apply the schema and deploy:
+
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "postbox"
+database_id = "<database_id>"
+migrations_dir = "db/d1"
+```
+
+```sh
+npx wrangler d1 migrations apply postbox --remote
+scripts/deploy.sh main
+```
+
+Preview and staging deployments use the top-level binding too, so they write to the same database.
+To keep them apart, create a second database (`postbox-staging`) and add it under `[[env.preview.d1_databases]]` with the same keys.
+
+**Postgres.** Set the connection string as a secret, apply the schema and deploy:
+
+```sh
+npx wrangler pages secret put DATABASE_URL --project-name postbox
+DATABASE_URL='postgres://...' pnpm db:migrate   # in the environment, never committed
 scripts/deploy.sh main
 ```
 
@@ -62,13 +104,14 @@ Run that environment's migrations first.
 
 | Name | Where | Meaning |
 |---|---|---|
-| `DATABASE_URL` | Pages secret | Postgres connection string |
+| `DB` | D1 binding in `wrangler.toml` | The D1 database. When it exists, Postbox uses it and ignores `DATABASE_URL` |
+| `DATABASE_URL` | Pages secret | Postgres connection string, when you use Postgres |
 | `ADMIN_TOKEN` | Pages secret | Bearer token for the dashboard and the CLI |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | Telegram message when testers send letters, see [Telegram](telegram.md) |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |
 
-Without `DATABASE_URL` every API route answers `500 {"error":"misconfigured"}`.
+Without `DB` and without `DATABASE_URL`, every API route except `GET /api/limits` answers `500 {"error":"misconfigured"}`.
 
 ## Limits
 
@@ -104,6 +147,8 @@ Set these in the repository settings:
 | `CLOUDFLARE_API_TOKEN` | secret | A token with Account > Cloudflare Pages > Edit |
 | `DATABASE_URL_STAGING` | secret | Connection string of the staging database |
 | `DATABASE_URL_PRODUCTION` | secret | Connection string of the production database |
+| `D1_DATABASE` | variable, D1 only | Name of the production D1 database. Use it instead of `DATABASE_URL_PRODUCTION` |
+| `D1_DATABASE_STAGING` | variable, D1 only | Name of the staging D1 database (under `env.preview`). Use it instead of `DATABASE_URL_STAGING` |
 | `PAGES_PROJECT` | variable, optional | Replaces `name` in `wrangler.toml` for the deploy |
 | `R2_BUCKET` | variable, optional | Replaces the production `bucket_name` in `wrangler.toml` for the deploy |
 | `R2_BUCKET_STAGING` | variable, optional | Replaces the staging `bucket_name` in `wrangler.toml` for the deploy |
@@ -120,7 +165,8 @@ pnpm test
 pnpm typecheck
 ```
 
-The tests run on in-process PGlite and a `Map` for R2, so they need no database.
+The tests run twice, once on in-process PGlite (Postgres) and once on Node's built-in SQLite (D1), with a `Map` for R2.
+They need no database.
 
 For a local server, create `.dev.vars` (git-ignored) with:
 
@@ -130,6 +176,8 @@ ADMIN_TOKEN=any-long-random-string
 ```
 
 Then run `pnpm db:migrate` with `DATABASE_URL` in the environment, and `pnpm dev` (`wrangler pages dev`).
+
+With D1, leave `DATABASE_URL` out, apply the schema to the local database with `npx wrangler d1 migrations apply postbox --local`, and run `pnpm dev`.
 The R2 binding `SHOTS` is simulated locally by wrangler.
 
 To run the CLI from a clone instead of the npm package:
@@ -157,8 +205,11 @@ Mention this retention in your privacy policy, see [Security and privacy](securi
 ## Updating
 
 1. Pull the new code: `git pull`, then `pnpm install`.
-2. Run the migrations of each environment with its `DATABASE_URL`: `pnpm db:migrate`.
-   Migrations are SQL files in `db/migrations/`, applied once each, in order.
+2. Run the migrations of each environment.
+   - Postgres: `pnpm db:migrate` with that environment's `DATABASE_URL`. The files are in `db/migrations/`.
+   - D1: `npx wrangler d1 migrations apply <database> --remote` (add `--env preview` for staging). The files are in `db/d1/`.
+
+   Each file is applied once, in order.
 3. Deploy: `scripts/deploy.sh main` (or push to `main` if the Deploy workflow is set up).
 4. Update the CLI: `npm install -g @dalathappyfarm/postbox-cli@latest`.
 

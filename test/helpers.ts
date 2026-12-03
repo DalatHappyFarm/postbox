@@ -1,16 +1,74 @@
 import { PGlite } from "@electric-sql/pglite";
 import { applyMigrations } from "../lib/migrate.ts";
-import { handle, type Deps, type Env, type R2, type Row, type Sql } from "../lib/api.ts";
+import { handle, type Deps, type Env, type R2 } from "../lib/api.ts";
+import { d1Store } from "../lib/store-d1.ts";
+import { pgStore, type Sql } from "../lib/store-pg.ts";
+import type { Row, Store } from "../lib/store.ts";
+import { openD1 } from "./d1-shim.ts";
 
 export const TOKEN = "test-admin-token";
 export const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]).toString("base64");
 
-export async function setup() {
-  const db = new PGlite();
+/** The database under test: `POSTBOX_DB=d1` (set by the d1 project of vitest.config.ts) or Postgres. */
+export const BACKEND: "pg" | "d1" = process.env.POSTBOX_DB === "d1" ? "d1" : "pg";
+export const PG = BACKEND === "pg";
+
+/** A letter written straight into the table; ids come out 1, 2, 3 ... in call order. */
+export type Seed = { project?: number; kind?: string; text?: string; note?: string | null; screen?: string | null; build?: string | null; status?: string; priority?: number | null; labels?: string[]; source?: string };
+type Db = { query<T = any>(text: string): Promise<{ rows: T[] }> };
+/** What differs between the two databases: raw SQL for the tests, and the few statements that are not portable. */
+type Backend = {
+  db: Db;
+  store: Store;
+  statements: () => number;
+  /** Sets `column` of the rows matching `where` to `ms` milliseconds ago. */
+  age(table: string, column: string, ms: number, where?: string): Promise<unknown>;
+  insertFeedback(r: Seed): Promise<unknown>;
+  /** Size in bytes of a JSON column as the database counts it (the check constraints count the same). */
+  jsonBytes(column: string, id: number): Promise<number>;
+};
+
+async function pgBackend(): Promise<Backend> {
+  const pg = new PGlite();
   // PGlite's query() takes one statement; exec() takes many (like a pg simple query without params).
-  const migrateDb = { query: async (text: string, params?: unknown[]) => (params ? db.query(text, params) : { rows: (await db.exec(text)).flatMap((r) => r.rows) }) };
+  const migrateDb = { query: async (text: string, params?: unknown[]) => (params ? pg.query(text, params) : { rows: (await pg.exec(text)).flatMap((r) => r.rows) }) };
   await applyMigrations(migrateDb, new URL("../db/migrations", import.meta.url).pathname);
-  const sql: Sql = async (s, ...v) => (await db.query(s.reduce((a, x, i) => a + "$" + i + x), v)).rows as Row[];
+  let statements = 0;
+  const sql: Sql = async (s, ...v) => { statements++; return (await pg.query(s.reduce((a, x, i) => a + "$" + i + x), v)).rows as Row[]; };
+  const db: Db = { query: async (text) => ({ rows: (await pg.query(text)).rows as any[] }) };
+  return {
+    db,
+    store: pgStore(sql),
+    statements: () => statements,
+    age: (table, column, ms, where = "true") => pg.query(`update ${table} set ${column} = now() - make_interval(secs => ${ms / 1000}) where ${where}`),
+    insertFeedback: (r) => pg.query(
+      "insert into feedback (project_id, kind, text, note, screen, build, status, priority, labels, source) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text[],$10)",
+      [r.project ?? 1, r.kind ?? "bug", r.text ?? "letter", r.note ?? null, r.screen ?? null, r.build ?? null, r.status ?? "new", r.priority ?? null, r.labels ?? [], r.source ?? "app"],
+    ),
+    jsonBytes: async (column, id) => (await db.query<{ size: number }>(`select octet_length(${column}::text)::int as size from feedback where id = ${id}`)).rows[0].size,
+  };
+}
+
+async function d1Backend(): Promise<Backend> {
+  const { d1, sqlite, counter } = openD1();
+  const db: Db = { query: async (text) => ({ rows: sqlite.prepare(text).all().map((r) => ({ ...r })) as any[] }) };
+  return {
+    db,
+    store: d1Store(d1),
+    statements: () => counter.statements,
+    age: async (table, column, ms, where = "true") => { sqlite.exec(`update ${table} set ${column} = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${ms / 1000} seconds') where ${where}`); },
+    // The search copies are written by the code, so a direct insert has to fill them too.
+    insertFeedback: async (r) => {
+      sqlite.prepare("insert into feedback (project_id, kind, text, text_lc, note, note_lc, screen, build, status, priority, labels, source) values (?,?,?,?,?,?,?,?,?,?,?,?)").run(
+        r.project ?? 1, r.kind ?? "bug", r.text ?? "letter", (r.text ?? "letter").toLowerCase(), r.note ?? null, r.note?.toLowerCase() ?? null, r.screen ?? null, r.build ?? null,
+        r.status ?? "new", r.priority ?? null, JSON.stringify(r.labels ?? []), r.source ?? "app");
+    },
+    jsonBytes: async (column, id) => (await db.query<{ size: number }>(`select length(cast(${column} as blob)) as size from feedback where id = ${id}`)).rows[0].size,
+  };
+}
+
+export async function setup() {
+  const { db, store: dbStore, statements, age, insertFeedback, jsonBytes } = await (PG ? pgBackend() : d1Backend());
   const store = new Map<string, Uint8Array>();
   const hooks = { failPut: (_key: string) => false };
   const shots: R2 = {
@@ -37,7 +95,7 @@ export async function setup() {
     fetch: (async (url: string, init: RequestInit) => { sent.push({ url, body: JSON.parse(String(init.body)) }); return net.reply(); }) as typeof fetch,
   };
   const settle = () => Promise.all(pending.splice(0));
-  const call = (path: string, init: RequestInit = {}, e: Env = env) => handle(new Request("https://hub.test" + path, init), e, sql, deps);
+  const call = (path: string, init: RequestInit = {}, e: Env = env) => handle(new Request("https://hub.test" + path, init), e, dbStore, deps);
   const admin = (path: string, init: RequestInit = {}) =>
     call(path, { ...init, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...init.headers } });
   const created = await admin("/api/projects", { method: "POST", body: JSON.stringify({ slug: "demo", name: "Demo" }) });
@@ -58,7 +116,11 @@ export async function setup() {
     const raw = new Uint8Array(await req.arrayBuffer());
     return post(raw, { "content-type": req.headers.get("content-type")!, ...headers }, raw.length);
   };
-  return { db, sql, store, env, call, admin, key, submit, submitForm, post, hooks, sent, net, settle };
+  /** Insert `n` submit_log rows for mailbox 1, as if letters had come in this hour. */
+  const logSubmits = (n: number, ipHash: string | null = null) => db.query(`insert into submit_log (project_id, reporter_hash, ip_hash) values ${Array.from({ length: n }, (_, i) => `(1, 'h${i}', ${ipHash ? `'${ipHash}'` : "null"})`).join(", ")}`);
+  /** How many database statements `fn` ran. */
+  const countStatements = async (fn: () => Promise<unknown>) => { const before = statements(); await fn(); return statements() - before; };
+  return { kind: BACKEND, db, dbStore, store, env, call, admin, key, submit, submitForm, post, hooks, sent, net, settle, age, insertFeedback, jsonBytes, logSubmits, countStatements };
 }
 
 /** Tiny valid JPEG: SOI, JFIF, optional extra segments, SOF0, SOS + entropy data (with a stuffed FF00), EOI. */
