@@ -17,7 +17,7 @@ describe("delete letters", () => {
     expect(t.store.size).toBe(0);
     expect((await get(a.id)).status).toBe(404);
     expect((await get(b.id)).status).toBe(200);
-    expect((await t.db.query("select count(*)::int as n from attachments")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from attachments")).rows[0]).toEqual({ n: 0 });
   });
 
   it("letters that were duplicates of a deleted letter go back to Unread", async () => {

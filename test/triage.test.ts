@@ -4,27 +4,21 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigrations } from "../lib/migrate.ts";
-import { exifSegment, jpeg, png, setup } from "./helpers.ts";
+import { PG, exifSegment, jpeg, png, setup, type Seed } from "./helpers.ts";
 
 let t: Awaited<ReturnType<typeof setup>>;
 beforeEach(async () => { t = await setup(); });
 
-type L = { screen?: string | null; build?: string; status?: string; priority?: number | null; labels?: string[]; source?: string; text?: string; note?: string; kind?: string; project?: number };
 /** Direct insert; ids come out 1, 2, 3 ... in call order. */
-async function seed(rows: L[]) {
-  for (const r of rows) {
-    await t.db.query(
-      "insert into feedback (project_id, kind, text, note, screen, build, status, priority, labels, source) values ($1,$2,$3,$4,$5,$6,$7,$8,$9::text[],$10)",
-      [r.project ?? 1, r.kind ?? "bug", r.text ?? "letter", r.note ?? null, r.screen ?? null, r.build ?? null, r.status ?? "new", r.priority ?? null, r.labels ?? [], r.source ?? "app"],
-    );
-  }
+async function seed(rows: Seed[]) {
+  for (const r of rows) await t.insertFeedback(r);
 }
 const get = async (path: string) => (await t.admin(path)).json() as Promise<any>;
 const ids = async (qs: string) => (await get(`/api/feedback?${qs}`)).items.map((i: any) => i.id);
 const patch = (id: number, body: unknown) => t.admin(`/api/feedback/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 const bulk = (body: unknown) => t.admin("/api/feedback/bulk", { method: "POST", body: JSON.stringify(body) });
 
-describe("migration 0003", () => {
+describe.skipIf(!PG)("migration 0003", () => {
   it("applies on top of 0001+0002 data and keeps it", async () => {
     const db = new PGlite();
     const mdb = { query: async (text: string, params?: unknown[]) => (params ? db.query(text, params) : { rows: (await db.exec(text)).flatMap((r) => r.rows) }) };
@@ -145,11 +139,38 @@ describe("list filters", () => {
     const c = (await get("/api/feedback")).counts;
     expect(c.screen).toHaveLength(20);
     expect(c.screen[0]).toEqual({ screen: "S24", n: 3 });
-    let n = 0;
-    const counting = ((s: TemplateStringsArray, ...v: unknown[]) => { n++; return t.sql(s, ...v); }) as typeof t.sql;
-    const { handle } = await import("../lib/api.ts");
-    await handle(new Request("https://hub.test/api/feedback", { headers: { authorization: "Bearer test-admin-token" } }), t.env, counting);
-    expect(n).toBe(3); // list + status counts + screen counts
+    expect(await t.countStatements(() => t.admin("/api/feedback"))).toBe(3); // list + status counts + screen counts
+  });
+});
+
+describe("search folds case for every letter, accents included", () => {
+  const send = async (text: string) => ((await (await t.submit({ text })).json()) as { id: number }).id;
+  const found = async (q: string) => ids(`q=${encodeURIComponent(q)}`);
+
+  it("finds Vietnamese text in any case, keeps accents apart, and follows note and agent_note as they change", async () => {
+    const a = await send("Đơn hàng bị lỗi");
+    const b = await send("ĐƠN NHÁP KHÔNG LƯU ĐƯỢC");
+    const c = await send("Hóa đơn sai");
+    await send("Thanh toán lỗi");
+    for (const q of ["đơn", "ĐƠN", "Đơn", "đƠn"]) expect(await found(q), q).toEqual([c, b, a]);
+    for (const q of ["nháp", "NHÁP", "Nháp"]) expect(await found(q), q).toEqual([b]);
+    for (const q of ["lưu được", "LƯU ĐƯỢC"]) expect(await found(q), q).toEqual([b]);
+    for (const q of ["don", "nhap", "luu", "DON"]) expect(await found(q), q).toEqual([]); // no accent folding, as ILIKE
+    expect((await get(`/api/feedback?q=${encodeURIComponent("ĐƠN")}`)).counts.status.new).toBe(3);
+
+    await patch(a, { note: "Khách yêu cầu ĐỔI trả" });
+    await patch(c, { agent_note: "Đã SỬA xong" });
+    expect(await found("đổi trả")).toEqual([a]);
+    expect(await found("ĐỔI TRẢ")).toEqual([a]);
+    expect(await found("sửa")).toEqual([c]);
+    await patch(a, { note: "khác" });
+    expect(await found("đổi")).toEqual([]);
+    expect(await found("KHÁC")).toEqual([a]);
+    await patch(a, { note: null });
+    await patch(c, { agent_note: null });
+    expect(await found("khác")).toEqual([]);
+    expect(await found("sửa")).toEqual([]);
+    expect(await found("đơn")).toEqual([c, b, a]); // the text stays searchable
   });
 });
 
@@ -192,8 +213,14 @@ describe("detail and PATCH", () => {
     expect((await patch(99, { duplicate_of: 1 })).status).toBe(404);
     expect((await patch(4, { duplicate_of: 2 })).status).toBe(400); // target is itself a duplicate
     expect((await patch(1, { duplicate_of: 4 })).status).toBe(400);
-    await t.db.query("insert into feedback (project_id, kind, text) values (1, 'bug', 'later')"); // 5
+    await seed([{ text: "later" }]); // 5
     expect((await patch(1, { duplicate_of: 5 })).status).toBe(400); // others point at 1
+  });
+
+  it("duplicates on the original show the first line of the text, cut at 200 characters", async () => {
+    await seed([{ text: "first line\nsecond line" }, { text: "y".repeat(250) }, { text: "😀".repeat(250) }]); // 5, 6, 7
+    for (const dup of [5, 6, 7]) await patch(dup, { duplicate_of: 1 });
+    expect((await get("/api/feedback/1")).duplicates.map((d: any) => d.text)).toEqual(["first line", "y".repeat(200), "😀".repeat(200)]);
   });
 
   it("leaving duplicate drops the pointer; clearing the pointer resets the status", async () => {
@@ -253,7 +280,24 @@ describe("bulk", () => {
 
   it("adds and removes labels, deduped and sorted", async () => {
     await bulk({ ids: [1, 2, 3], patch: { labels_add: ["z", "b"], labels_remove: ["a"] } });
-    expect((await t.db.query("select labels from feedback order by id")).rows.map((x: any) => x.labels)).toEqual([["b", "z"], ["b", "z"], ["b", "z"], []]);
+    expect((await get("/api/feedback?sort=old")).items.map((x: any) => x.labels)).toEqual([["b", "z"], ["b", "z"], ["b", "z"], []]);
+  });
+
+  it("labels come out sorted and without repeats, whatever order they went in", async () => {
+    await seed([{ labels: ["z", "a"] }]); // 5
+    await bulk({ ids: [5], patch: { labels_add: ["m", "c", "z"], labels_remove: [] } });
+    expect((await get("/api/feedback/5")).labels).toEqual(["a", "c", "m", "z"]);
+    await bulk({ ids: [5], patch: { status: "ready" } }); // no label change still leaves them in order
+    expect((await get("/api/feedback/5")).labels).toEqual(["a", "c", "m", "z"]);
+  });
+
+  it("200 letters in one call work (a list of ids is one bound value, never one per id)", async () => {
+    await seed(Array.from({ length: 196 }, () => ({}))); // 5..200
+    const all = Array.from({ length: 200 }, (_, n) => n + 1);
+    expect(await (await bulk({ ids: all, patch: { status: "done", labels_add: ["x"] } })).json()).toEqual({ updated: 200 });
+    expect((await get("/api/feedback?limit=1")).counts.status.done).toBe(200);
+    expect(await (await t.admin("/api/feedback/delete", { method: "POST", body: JSON.stringify({ ids: all }) })).json()).toEqual({ deleted: 200, back_to_unread: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
   });
 
   it("changing status of a duplicate drops its pointer; duplicate status is refused", async () => {
@@ -267,7 +311,7 @@ describe("bulk", () => {
     const many = Array.from({ length: 201 }, (_, n) => n + 1);
     expect((await bulk({ ids: many, patch: { status: "done" } })).status).toBe(413);
     expect((await bulk({ ids: [1, 2, 99], patch: { status: "done" } })).status).toBe(404);
-    expect((await t.db.query("select count(*)::int as n from feedback where status = 'done'")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback where status = 'done'")).rows[0]).toEqual({ n: 0 });
     expect((await bulk({ ids: [1, 1, 2], patch: { status: "done" } })).status).toBe(200); // duplicates in ids collapse
     const exact = Array.from({ length: 200 }, (_, n) => n + 1);
     expect((await bulk({ ids: exact, patch: { status: "done" } })).status).toBe(404); // 200 allowed in size, but ids 5..200 missing
@@ -307,7 +351,7 @@ describe("add a letter by hand (POST /api/feedback)", () => {
     expect(await get(`/api/feedback/${id}`)).toMatchObject({ project: "demo", kind: "idea", text: "from a chat", source: "web", status: "new", attachment_count: 2, has_thumb: true, screen: "Home" });
     expect([...t.store.keys()].sort()).toEqual([`demo/${id}/0.png`, `demo/${id}/1.jpg`, `demo/${id}/thumb.jpg`]);
     expect((await t.db.query("select reporter_hash from feedback")).rows[0]).toEqual({ reporter_hash: null });
-    expect((await t.db.query("select count(*)::int as n from submit_log")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from submit_log")).rows[0]).toEqual({ n: 0 });
     for (let i = 0; i < 25; i++) expect((await add({ project: "demo", text: `n${i}` })).status).toBe(201); // above the per-device limit of 20
   });
 
@@ -319,7 +363,7 @@ describe("add a letter by hand (POST /api/feedback)", () => {
     expect((await add({ project: "demo", text: "x".repeat(4001) })).status).toBe(413);
     expect((await add({ project: "demo", text: "x", kind: "rant" })).status).toBe(400);
     expect((await add(null)).status).toBe(400);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
   });
 
   it("limits and magic bytes", async () => {
@@ -332,7 +376,7 @@ describe("add a letter by hand (POST /api/feedback)", () => {
     expect((await add(meta, [{ field: "thumb", bytes: png() }])).status).toBe(415);
     const big = new Request("https://hub.test/api/feedback", { method: "POST", headers: { authorization: "Bearer test-admin-token", "content-type": "multipart/form-data; boundary=x", "content-length": String(99_999_999) }, body: "x" });
     expect((await t.call("/api/feedback", { method: "POST", headers: Object.fromEntries(big.headers), body: "x" })).status).toBe(413);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
     expect(t.store.size).toBe(0);
   });
 
@@ -348,7 +392,7 @@ describe("add a letter by hand (POST /api/feedback)", () => {
     t.hooks.failPut = (k) => k.endsWith("1.png");
     const res = await add({ project: "demo", text: "x" }, [{ field: "photo", bytes: png() }, { field: "photo", bytes: png(20) }]);
     expect(res.status).toBe(500);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
     expect(t.store.size).toBe(0);
   });
 
@@ -367,19 +411,15 @@ describe("projects counts", () => {
     expect(rows.map((r: any) => [r.slug, r.counts])).toEqual([["demo", { ...zero, new: 2, ready: 1 }], ["acme-app", { ...zero, done: 1 }]]);
     await t.admin("/api/projects", { method: "POST", body: JSON.stringify({ slug: "empty", name: "E" }) });
     expect((await get("/api/projects")).at(-1).counts).toEqual(zero);
-    let n = 0;
-    const counting = ((s: TemplateStringsArray, ...v: unknown[]) => { n++; return t.sql(s, ...v); }) as typeof t.sql;
-    const { handle } = await import("../lib/api.ts");
-    await handle(new Request("https://hub.test/api/projects", { headers: { authorization: "Bearer test-admin-token" } }), t.env, counting);
-    expect(n).toBe(1);
+    expect(await t.countStatements(() => t.admin("/api/projects"))).toBe(1);
   });
 });
 
 describe("retention", () => {
   it("duplicates expire with the other closed statuses", async () => {
     await seed([{ status: "duplicate" }, { status: "ready" }]);
-    await t.db.query("update feedback set updated_at = now() - interval '181 days'");
+    await t.age("feedback", "updated_at", 181 * 86_400_000);
     await t.submit({ text: "trigger cleanup" });
-    expect((await t.db.query("select id::int as id from feedback order by id")).rows.map((r: any) => r.id)).toEqual([2, 3]);
+    expect((await t.db.query("select cast(id as int) as id from feedback order by id")).rows.map((r: any) => r.id)).toEqual([2, 3]);
   });
 });

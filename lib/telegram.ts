@@ -5,7 +5,7 @@
 // Telegram calls POST /api/telegram with a secret header (set by POST /api/telegram/connect, derived from ADMIN_TOKEN),
 // and only the chat in TELEGRAM_CHAT_ID is listened to. Texts are plain (no parse mode): nothing a tester typed can
 // add formatting or links.
-import type { Row, Sql } from "./api.ts";
+import type { Row, Store } from "./store.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
 
 export type TgEnv = { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string; ADMIN_TOKEN?: string };
@@ -64,29 +64,15 @@ const HELP = [
   "• /next shows the oldest unread letter. Open in Postbox shows the photos and everything else.",
 ].join("\n");
 
-/** Status (and the decision, when given) in one statement; returns the status before, or null when the letter is gone. */
-async function setStatus(sql: Sql, id: number, status: string, note?: string): Promise<string | null> {
-  const rows = await sql`with old as (select id, status from feedback where id = ${id})
-    update feedback f set status = ${status},
-      note = case when ${note !== undefined}::boolean then ${note ?? null}::text else f.note end,
-      duplicate_of = case when ${status}::text <> 'duplicate' then null else f.duplicate_of end,
-      updated_at = now()
-    from old where f.id = old.id returning old.status as prev`;
-  return rows[0]?.prev ?? null;
-}
-
-async function sendNext(env: TgEnv, sql: Sql, dashboard: string, fetchFn: typeof fetch) {
-  const rows = await sql`select f.id::int as id, p.name as project_name, f.kind, f.text, f.screen, f.platform,
-      coalesce(jsonb_array_length(f.marks), case when f.element is not null then 1 else 0 end)::int as marks,
-      (select count(*)::int from feedback where status = 'new') as unread
-    from feedback f join projects p on p.id = f.project_id where f.status = 'new' order by f.id limit 1`;
-  if (!rows.length) return tg(env, "sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text: "All caught up: no unread letters." }, fetchFn);
-  const more = rows[0].unread - 1;
-  return sendLetter(env, rows[0] as LetterView, more ? `${more} more unread after this one` : "This is the last unread letter.", dashboard, false, fetchFn);
+async function sendNext(env: TgEnv, store: Store, dashboard: string, fetchFn: typeof fetch) {
+  const next = await store.nextUnread();
+  if (!next) return tg(env, "sendMessage", { chat_id: env.TELEGRAM_CHAT_ID, text: "All caught up: no unread letters." }, fetchFn);
+  const more = next.unread - 1;
+  return sendLetter(env, next as LetterView, more ? `${more} more unread after this one` : "This is the last unread letter.", dashboard, false, fetchFn);
 }
 
 /** POST /api/telegram: one update from Telegram. Answers 200 for anything it ignores, so Telegram does not retry it. */
-export async function telegramUpdate(req: Request, env: TgEnv, sql: Sql, maxText: number, fetchFn: typeof fetch): Promise<Response> {
+export async function telegramUpdate(req: Request, env: TgEnv, store: Store, maxText: number, fetchFn: typeof fetch): Promise<Response> {
   const ok = () => Response.json({ ok: true });
   if (!configured(env) || !env.ADMIN_TOKEN) return Response.json({ error: "not found" }, { status: 404 });
   if (!(await tokenOk(req.headers.get("x-telegram-bot-api-secret-token") ?? "", await webhookSecret(env.ADMIN_TOKEN)))) {
@@ -108,13 +94,13 @@ export async function telegramUpdate(req: Request, env: TgEnv, sql: Sql, maxText
     const data = String(q.data ?? "");
     const m = /^(w):(\d{1,9})$|^(u):(\d{1,9}):([a-z_]+)$|^(n)$/.exec(data);
     if (!m) { await answer("That button is from an older version."); return ok(); }
-    if (m[6]) { await answer(""); await sendNext(env, sql, dashboard, fetchFn); return ok(); }
+    if (m[6]) { await answer(""); await sendNext(env, store, dashboard, fetchFn); return ok(); }
     const id = Number(m[2] ?? m[4]);
     const target = m[1] ? "wont_fix" : m[5];
     if (!STATUSES.includes(target)) { await answer("Unknown status."); return ok(); }
     // A duplicate needs the letter it points at, which Telegram cannot ask for.
     if (target === "duplicate") { await answer("Open it in Postbox to mark it a duplicate again."); return ok(); }
-    const prev = await setStatus(sql, id, target);
+    const prev = await store.setStatus(id, target);
     if (prev === null) { await answer(`#${id} no longer exists.`); return ok(); }
     const line = m[1] ? `✓ #${id}: Won't fix` : `↩ Undone: #${id} is ${STATUS[target]} again`;
     await answer(line);
@@ -136,13 +122,13 @@ export async function telegramUpdate(req: Request, env: TgEnv, sql: Sql, maxText
   if (Number.isInteger(id)) {
     if (!text) { await say("Send the decision as text."); return ok(); }
     if (text.length > maxText) { await say(`That is ${text.length} characters; a decision can be at most ${maxText}.`); return ok(); }
-    const prev = await setStatus(sql, id, "ready", text);
+    const prev = await store.setStatus(id, "ready", text);
     if (prev === null) { await say(`#${id} no longer exists.`); return ok(); }
     const was = prev === "new" ? "" : ` (it was ${STATUS[prev] ?? prev})`;
     await say(`✓ #${id} is Ready for the agent${was}, with your reply as the decision.`, { reply_markup: undoKeyboard(id, prev, dashboard) });
     return ok();
   }
-  if (/^\/?next\b/i.test(text)) { await sendNext(env, sql, dashboard, fetchFn); return ok(); }
+  if (/^\/?next\b/i.test(text)) { await sendNext(env, store, dashboard, fetchFn); return ok(); }
   await say(replied ? `Reply to a letter's message (it starts with 📬) to decide that letter.\n\n${HELP}` : HELP);
   return ok();
 }

@@ -38,7 +38,7 @@ describe("notifications on submit", () => {
     expect(t.sent[0].body.text).toContain("📬 Demo: new letter #1\nBug · Home · ios");
 
     // after the quiet spell the next letter is announced again, with everything still unread
-    await t.db.query(`update projects set notified_at = now() - interval '${QUIET_MINUTES + 1} minutes'`);
+    await t.age("projects", "notified_at", (QUIET_MINUTES + 1) * 60_000);
     await t.submit({ text: "third, later" });
     await t.settle();
     expect(t.sent).toHaveLength(2);

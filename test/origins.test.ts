@@ -43,7 +43,7 @@ describe("allowed origins on the API", () => {
     expect(refused.status).toBe(403);
     expect(refused.headers.get("access-control-allow-origin")).toBe("*"); // the widget can read the reason
     expect(await refused.json()).toEqual({ error: "origin not allowed" });
-    expect((await t.db.query("select count(*)::int as n from submit_log")).rows[0]).toEqual({ n: 1 }); // refused before the rate limit counts it
+    expect((await t.db.query("select cast(count(*) as int) as n from submit_log")).rows[0]).toEqual({ n: 1 }); // refused before the rate limit counts it
     expect((await t.submit({ text: "from the shop" }, { origin: "https://shop.example.com" })).status).toBe(201);
     expect((await t.submit({ text: "local dev" }, { origin: "http://localhost:5173" })).status).toBe(201);
     expect((await t.submit({ text: "the app" })).status).toBe(201);

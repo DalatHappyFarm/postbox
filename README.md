@@ -17,7 +17,7 @@
   It also carries their last steps and the page's errors and failed requests.
 - **Testers need no account.** One script tag on a website, or one React provider in a React Native app.
 - **You stay in control.** An agent works only on the letters you marked Ready.
-- **Self-hosted, on free tiers.** Cloudflare Pages Functions, any Postgres such as Neon, and R2. Your data stays in your accounts.
+- **Self-hosted, on free tiers.** Cloudflare Pages Functions, R2, and Cloudflare D1 or any Postgres such as Neon. Your data stays in your accounts.
 
 ## How it works
 
@@ -90,7 +90,7 @@ Fix the order request (501) and let the delivery time wrap.
 - Briefs in Markdown with your decision, earlier notes, duplicates and photos downloaded.
 
 **Self-hosted and private** ([self-hosting](docs/self-hosting.md), [security and privacy](docs/security-and-privacy.md))
-- Free tiers: Cloudflare Pages Functions, Postgres and R2.
+- Free tiers: Cloudflare Pages Functions, R2, and D1 or Postgres.
 - Allowed origins per mailbox, and rate limits per device, IP and project.
 - EXIF and GPS removed from images, secret query values redacted, password and card fields masked.
 
@@ -103,24 +103,26 @@ Fix the order request (501) and let the delivery time wrap.
 
 ## Quick start
 
-You need Node 22.18 or newer, pnpm, a Cloudflare account and a Postgres database (a free Neon project works).
-Pick a Pages project name that is free on `pages.dev`, and put it with your bucket names in `wrangler.toml`.
+You need Node 22.18 or newer, pnpm and a Cloudflare account.
+This setup uses Cloudflare D1 as the database. To use Postgres instead, see [Choose a database](docs/self-hosting.md#choose-a-database).
+Pick a Pages project name that is free on `pages.dev`.
 
 ```sh
 git clone https://github.com/DalatHappyFarm/postbox.git
 cd postbox && pnpm install
 
-# 1. Pages project and R2 buckets (the second bucket is for staging and previews)
+# 1. Pages project, R2 buckets (the second is for staging and previews) and a D1 database
 npx wrangler pages project create <your-project> --production-branch main
 npx wrangler r2 bucket create <your-bucket>
 npx wrangler r2 bucket create <your-bucket>-staging
+npx wrangler d1 create <your-database>    # prints the database_id
 
-# 2. Secrets (generate the admin token with: openssl rand -hex 32)
-npx wrangler pages secret put DATABASE_URL --project-name <your-project>
+# 2. Put the names and the D1 binding in wrangler.toml (see docs/self-hosting.md#setup), then set the admin token
+#    (generate it with: openssl rand -hex 32)
 npx wrangler pages secret put ADMIN_TOKEN --project-name <your-project>
 
 # 3. Schema, then deploy
-DATABASE_URL='postgres://...' pnpm db:migrate
+npx wrangler d1 migrations apply <your-database> --remote
 scripts/deploy.sh main
 
 # 4. Connect the CLI, create a mailbox, and print the tag for your website

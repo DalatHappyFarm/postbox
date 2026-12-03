@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { hex, sha256 } from "../lib/secure.ts";
-import { JPEG, PNG, TOKEN, setup } from "./helpers.ts";
+import { JPEG, PG, PNG, TOKEN, setup } from "./helpers.ts";
 
 let t: Awaited<ReturnType<typeof setup>>;
 beforeEach(async () => { t = await setup(); });
@@ -51,7 +51,7 @@ describe("submit", () => {
     expect((await t.submit({ text: "x", screenshot: big })).status).toBe(413);
     expect((await t.submit({ text: "x", screenshot: Buffer.from("GIF89a....").toString("base64") })).status).toBe(415);
     expect((await t.submit({ text: "x", screenshot: "%%%not base64" })).status).toBe(400);
-    expect((await t.db.query("select count(*)::int as n from feedback")).rows[0]).toEqual({ n: 0 });
+    expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 0 });
   });
 
   it("rate limits per ip and device header", async () => {
@@ -62,13 +62,13 @@ describe("submit", () => {
 
   it("rate limits per ip whatever device id is sent", async () => {
     const ip = hex(await sha256("1.1.1.1"));
-    await t.db.query(`insert into submit_log (project_id, reporter_hash, ip_hash) select 1, 'h' || g, '${ip}' from generate_series(1, 100) g`);
+    await t.logSubmits(100, ip);
     expect((await t.submit({ text: "x" }, { "x-device-id": "fresh-device" })).status).toBe(429);
     expect((await t.submit({ text: "x" }, { "cf-connecting-ip": "2.2.2.2" })).status).toBe(201); // another address still sends
   });
 
   it("rate limits per project", async () => {
-    await t.db.query("insert into submit_log (project_id, reporter_hash) select 1, 'h' || g from generate_series(1, 200) g");
+    await t.logSubmits(200);
     expect((await t.submit({ text: "x" })).status).toBe(429);
   });
 
@@ -147,18 +147,21 @@ describe("admin", () => {
 });
 
 it("sql constraints back up the code", async () => {
-  await expect(t.db.query("insert into feedback (project_id, kind, text) values (1, 'bug', '')")).rejects.toThrow();
-  await expect(t.db.query("insert into feedback (project_id, kind, text) values (1, 'rant', 'x')")).rejects.toThrow();
-  await expect(t.db.query("insert into feedback (project_id, kind, text, status) values (1, 'bug', 'x', 'open')")).rejects.toThrow();
+  // The D1 table also wants the lowercase copy of the text (db/d1/0001_init.sql); the first insert shows each of the others fails for its own value.
+  const insert = (kind: string, text: string, status: string) =>
+    t.db.query(`insert into feedback (project_id, kind, text, status${PG ? "" : ", text_lc"}) values (1, '${kind}', '${text}', '${status}'${PG ? "" : `, '${text}'`})`);
+  await insert("bug", "x", "new");
+  await expect(insert("bug", "", "new")).rejects.toThrow();
+  await expect(insert("rant", "x", "new")).rejects.toThrow();
+  await expect(insert("bug", "x", "open")).rejects.toThrow();
 });
 
 it("deletes handled feedback 180 days after it was closed, on the next submit", async () => {
   const ids = [];
   for (const text of ["old done", "old open", "recent done"]) ids.push(((await (await t.submit({ text })).json()) as { id: number }).id);
-  await t.sql`update feedback set status = 'done', updated_at = now() - interval '181 days' where id = ${ids[0]}`;
-  await t.sql`update feedback set updated_at = now() - interval '181 days' where id = ${ids[1]}`;
-  await t.sql`update feedback set status = 'done' where id = ${ids[2]}`;
+  await t.db.query(`update feedback set status = 'done' where id in (${ids[0]}, ${ids[2]})`);
+  await t.age("feedback", "updated_at", 181 * 86_400_000, `id in (${ids[0]}, ${ids[1]})`);
   await t.submit({ text: "trigger" });
-  const left = (await t.sql`select id::int as id from feedback order by id`).map((r) => r.id);
+  const left = (await t.db.query<{ id: number }>("select cast(id as int) as id from feedback order by id")).rows.map((r) => r.id);
   expect(left).toEqual([ids[1], ids[2], ids[2] + 1]);
 });

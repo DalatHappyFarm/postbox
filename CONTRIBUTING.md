@@ -35,12 +35,12 @@ You need Node 22.18 or newer and pnpm.
 
 1. Fork the repository on GitHub, then clone your fork.
 2. Run `pnpm install`.
-3. Run `pnpm test`. The tests run on in-process PGlite, so they need no database.
+3. Run `pnpm test`. The tests run on both databases, in-process PGlite (Postgres) and Node's built-in SQLite (D1), so they need no database.
 4. Run `pnpm typecheck`.
 
 Both commands must pass before you change anything.
 
-To run a local server you also need a `.dev.vars` file and a Postgres database (a free Neon branch works).
+To run a local server you also need a `.dev.vars` file, and a local D1 database or a Postgres database (a free Neon branch works).
 The steps are in [docs/self-hosting.md](docs/self-hosting.md#local-development).
 
 Never commit secrets: `.env*` and `.dev.vars` are git-ignored.
@@ -48,9 +48,11 @@ Never commit secrets: `.env*` and `.dev.vars` are git-ignored.
 ## 4. Repo map
 
 - `functions/api/[[path]].ts` - the Pages Function entry, one line.
-- `lib/api.ts` - all handlers and validation. They take a plain `sql` tagged template and an R2-like binding, so tests run on in-process PGlite and a `Map`.
+- `lib/api.ts` - all handlers and validation. They take a `Store` and an R2-like binding, so tests run in process with a `Map` for R2.
+- `lib/store.ts` - the `Store` interface: every database operation. `lib/store-pg.ts` implements it for Postgres and `lib/store-d1.ts` for Cloudflare D1.
 - `lib/limits.ts`, `lib/jpeg.ts` - limit parsing and the JPEG metadata stripper, both pure.
-- `db/migrations/` - SQL migrations, applied in order by `pnpm db:migrate`.
+- `db/migrations/` - Postgres migrations, applied in order by `pnpm db:migrate`.
+- `db/d1/` - D1 migrations, applied in order by `wrangler d1 migrations apply`.
 - `public/` - the dashboard (static, strict CSP).
 - `public/widget.js`, `public/widget/` - the web widget: loader, panel (`app.js`), pure helpers (`lib.js`) and the vendored screenshot library (`snap.js`, MIT).
 - `packages/cli/` - the `postbox` command line tool.
@@ -71,7 +73,11 @@ The API and the database keep their technical names (feedback, project, status v
    - a CLI command: [docs/cli.md](docs/cli.md), [packages/cli/README.md](packages/cli/README.md) and [docs/agent-guide.md](docs/agent-guide.md)
    - a React Native prop: [packages/react-native/README.md](packages/react-native/README.md)
    - a widget attribute or behaviour: [docs/web-widget.md](docs/web-widget.md)
-5. Write commit messages in the Conventional Commits style: `type(scope): what changed`.
+5. Change the database on both backends. Postbox supports Postgres and D1, and a pull request that changes one only does not merge.
+   - A new column or table: add a migration to `db/migrations/` and to `db/d1/`. Never edit a migration that is already on `main`.
+   - A new query: add a method to `Store` in `lib/store.ts`, and implement it in `lib/store-pg.ts` and `lib/store-d1.ts`.
+   - The test suite runs on both backends, so one test covers both.
+6. Write commit messages in the Conventional Commits style: `type(scope): what changed`.
    - `feat(widget): mark several parts of the page`
    - `fix(dashboard): decision buttons sized by the decision box`
    - `docs: add the contributing guide`
