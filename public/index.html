@@ -171,7 +171,12 @@
     <p class="muted">Scan this with your phone's camera. The phone opens Postbox already signed in, so letter links from Telegram open straight away.</p>
     <div id="pair-qr" class="qr" role="img" aria-label="QR code that signs your phone in"></div>
     <p id="pair-left" class="small muted" aria-live="polite"></p>
-    <p class="small muted">The code works once and only for a few minutes; your admin token itself is never in it. If Telegram opens links in its own browser, open one letter link in Safari or Chrome, or set Telegram to open links there.</p>
+    <p class="small muted">The code works once and only for a few minutes. Each phone gets its own token, and your admin token is never in it. If Telegram opens links in its own browser, open one letter link in Safari or Chrome, or set Telegram to open links there.</p>
+    <section id="pair-devs" hidden>
+      <h3>Signed-in phones</h3>
+      <ul id="pair-devices" class="devs"></ul>
+      <p id="pair-devs-msg" class="small error" role="status"></p>
+    </section>
     <div class="actions"><button id="pair-new" type="button" hidden>New code</button><button id="pair-close" type="button" class="primary">Done</button></div>
   </div>
 </dialog>

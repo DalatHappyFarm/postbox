@@ -23,10 +23,14 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const NOTE_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g; // a note keeps its tabs and line breaks
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const wellFormed = (s: string) => s.replace(LONE, "\uFFFD");
-/** A one-line value as stored: controls and line breaks become spaces, half characters become U+FFFD. */
-export const oneLine = (s: string) => wellFormed(s.replace(CONTROL, " "));
-/** The tester's note as stored: line breaks normalised, other controls dropped, half characters become U+FFFD. */
-export const noteText = (s: string) => wellFormed(s.replace(/\r\n?/g, "\n").replace(NOTE_CONTROL, ""));
+// Characters a person cannot see but an agent reads (tags, zero width, bidi, filler). An emoji sequence is matched first and kept whole,
+// so its ZWJ, skin tone and FE0F survive; a ZWJ or FE0F anywhere else is dropped. Same regex in packages/cli/src/index.ts and public/lib.js (test/context.test.ts checks the three).
+export const INVISIBLE = /\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?(?:\u200D\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)*|[0-9#*]\uFE0F\u20E3|[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+export const stripInvisible = (s: string) => s.replace(INVISIBLE, (m) => (/^[\p{Extended_Pictographic}0-9#*]/u.test(m) ? m : ""));
+/** A one-line value as stored: controls and line breaks become spaces, invisible characters go, half characters become U+FFFD. */
+export const oneLine = (s: string) => wellFormed(stripInvisible(s).replace(CONTROL, " "));
+/** The tester's note as stored: line breaks normalised, other controls and invisible characters dropped, half characters become U+FFFD. */
+export const noteText = (s: string) => wellFormed(stripInvisible(s).replace(/\r\n?/g, "\n").replace(NOTE_CONTROL, ""));
 /** Trimmed one-line text cut to `max` (the cut itself can split a pair, so it is made whole again); at most 3 bytes per character. */
 const cut = (v: unknown, max: number) => {
   const s = typeof v === "string" ? wellFormed(oneLine(v).trim().slice(0, max)) : "";

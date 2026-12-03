@@ -8,6 +8,7 @@ export const DEFAULTS = {
   RATE_PER_DEVICE_HOUR: 20,
   RATE_PER_IP_HOUR: 100,
   RATE_PER_PROJECT_HOUR: 200,
+  MAX_NEW_LETTERS: 1000,
 } as const;
 
 export type Limits = { -readonly [K in keyof typeof DEFAULTS]: number };

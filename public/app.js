@@ -1,3 +1,4 @@
+import { describe as describeUa } from "./widget/lib.js";
 import { cleanToken, STATUS_LABEL, STATUS_VIEWS, KINDS, KIND_LABEL, PLATFORMS, PRIORITIES, priorityLabel, SORTS, TOKEN_KEY, migrateToken, firstLine, shortcutAction,
   decodeHash, encodeHash, stateQuery, listQuery, viewStatus, viewCount, inView, DEFAULT_STATE, nextAfter, stepId, progress, undoStack, undoGroups, groupByScreen, knownLabels,
   normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, wideShot, contextRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet } from "/lib.js";
@@ -49,6 +50,7 @@ class AuthError extends Error {}
 async function api(path, init = {}) {
   const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${token}`, ...(init.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : {}) } });
   if (res.status === 401) { signOut("This token was rejected. Paste the admin token again."); throw new AuthError(); }
+  if (res.status === 403) { signOut("This token is not allowed in the dashboard. Paste the admin token; the agent token is only for the postbox command line."); throw new AuthError(); }
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).error || msg; } catch {}
@@ -62,6 +64,8 @@ const why = (e) => String(e.message).replace(/^\d{3} /, "");
 const send = async (method, path, body) => (await api(path, { method, body: JSON.stringify(body) })).json();
 
 function signOut(message = "") {
+  // A paired phone's token is deleted on the server too; a failure does not stop the sign out.
+  if (!message && token.startsWith("pbd_")) fetch("/api/devices/current", { method: "DELETE", headers: { authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
   token = ""; store.set("");
   items = []; detail = null; picked.clear(); drops(true);
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
@@ -1319,7 +1323,39 @@ async function newPairCode() {
     box.replaceChildren(el("span", "ph bad", `Could not make a code: ${why(e)}.`)); $("pair-new").hidden = false;
   }
 }
-$("pair").addEventListener("click", () => { $("pairdlg").showModal(); newPairCode(); });
+/** "iOS 18.2 · Safari 18.2" from the user agent the phone signed in with; the label as it is when it is not a user agent. */
+const phoneName = (label) => {
+  if (!label) return "Unknown phone";
+  const d = describeUa(label);
+  return [d.os, d.device !== "Browser" && d.device].filter(Boolean).join(" · ") || label;
+};
+async function loadDevices() {
+  try {
+    const rows = await getJson("/api/devices");
+    $("pair-devices").replaceChildren(...rows.map((r) => {
+      const name = el("b", "", phoneName(r.label)), who = el("div", "who");
+      name.title = r.label || "";
+      who.append(name, el("span", "small muted", `${r.current ? "This browser. " : ""}Added ${relativeTime(r.created_at)}, last used ${relativeTime(r.last_used_at)}`));
+      const li = el("li");
+      li.append(who, btn("Revoke", { cls: "small-btn", title: `Sign out ${phoneName(r.label)}`, click: () => revokeDevice(r) }));
+      return li;
+    }));
+    $("pair-devs").hidden = !rows.length;
+    $("pair-devs-msg").textContent = "";
+  } catch (e) {
+    if (!(e instanceof AuthError)) { $("pair-devs").hidden = false; $("pair-devs-msg").textContent = `Could not load the signed-in phones: ${why(e)}.`; }
+  }
+}
+async function revokeDevice(r) {
+  if (r.current) return signOut(); // this browser holds the token: signing out revokes it
+  try {
+    await api(`/api/devices/${r.id}`, { method: "DELETE" });
+    await loadDevices();
+  } catch (e) {
+    if (!(e instanceof AuthError)) $("pair-devs-msg").textContent = `Could not sign the phone out: ${why(e)}.`;
+  }
+}
+$("pair").addEventListener("click", () => { $("pairdlg").showModal(); newPairCode(); loadDevices(); });
 $("pair-new").addEventListener("click", newPairCode);
 $("pair-close").addEventListener("click", () => $("pairdlg").close());
 $("pairdlg").addEventListener("close", () => { clearInterval(pairTimer); $("pair-qr").replaceChildren(); });

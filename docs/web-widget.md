@@ -77,7 +77,8 @@ Ordinary visitors of a live site run none of this.
 The letter also carries the tester's last 10 steps on the page.
 These are the page opened, page changes, elements clicked with their short name and text, and fields changed with their name.
 So the agent sees how they got there.
-Typed text, chosen values and key presses are never recorded, and text inside `data-postbox-mask` is left out.
+Typed text, chosen values and key presses are never recorded.
+Text inside `data-postbox-mask`, in a form field and in an editable element (`contenteditable`) is left out.
 
 ## Mark the problem
 
@@ -85,6 +86,9 @@ Typed text, chosen values and key presses are never recorded, and text inside `d
 The tester can also drag a box around an area (up to 9 marks, numbered).
 Each mark is drawn as a numbered red frame on the screenshot.
 The letter gets its CSS selector, opening tag, text and box, so the note can say "1 is cut off, 2 should be blue".
+The opening tag keeps only `id`, `class`, `name`, `type`, `role`, `href` and `data-testid`.
+It never has `aria-label`, `title`, `alt`, `placeholder` or `value`, because these can hold a name or an address.
+It drops a `data-testid` value of more than 40 characters.
 
 ## Hide private data
 
@@ -95,7 +99,22 @@ A mark on a hidden part sends no text.
 ## Redaction and masking
 
 The page address loses its user name and password, its fragment (kept only for `#/` routes) and the `feedback` switch.
-Query values whose names look secret (`token`, `code`, `key`, `session`, `auth`, `password`, `email`, `signature` and similar, `accessToken` included) become `redacted`.
+The widget sends no address for a link that is not `http` or `https`, such as `mailto:`.
+These rules apply to the page address, to the addresses in errors and failed requests, and to `href` values.
+They also apply to the path and the query of a `#/` route.
+
+Query values become `redacted` in these cases:
+
+- The name has a secret word.
+  These words count: `token`, `code`, `key`, `secret`, `session`, `sid`, `auth`, `password`, `pass`, `otp`, `signature`, `sig`.
+  These count too: `email`, `jwt`, `ticket`, `reset`, `invite`, `magic`, `link`, `credential`, `hash`, `nonce`, `state`.
+  A name with separators (`access_token`), in camel case (`accessToken`) or without separators (`sessionid`) counts.
+  A name such as `linkedin` or `keyword` does not.
+- The value looks like an email address, a JWT or a long random token, whatever the name.
+
+A path segment becomes `:id` when it looks like a secret.
+This means a JWT, an email address, or a token of 20 or more letters and digits.
+Slugs such as `reset-password`, numbers and UUIDs stay.
 
 In the screenshot, password fields, `autocomplete="cc-*"` fields and anything marked `data-postbox-mask` are covered.
 The widget itself never appears in the screenshot.

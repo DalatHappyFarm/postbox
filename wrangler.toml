@@ -14,6 +14,7 @@ MAX_TEXT = "4000"
 RATE_PER_DEVICE_HOUR = "20"
 RATE_PER_IP_HOUR = "100"
 RATE_PER_PROJECT_HOUR = "200"
+MAX_NEW_LETTERS = "1000"
 
 [[r2_buckets]]
 binding = "SHOTS"
@@ -31,6 +32,7 @@ MAX_TEXT = "4000"
 RATE_PER_DEVICE_HOUR = "20"
 RATE_PER_IP_HOUR = "100"
 RATE_PER_PROJECT_HOUR = "200"
+MAX_NEW_LETTERS = "1000"
 [[env.preview.r2_buckets]]
 binding = "SHOTS"
 # Self-hosters: your own staging bucket name.

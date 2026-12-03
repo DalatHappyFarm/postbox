@@ -86,10 +86,10 @@ describe("Telegram webhook", () => {
     expect(first.text).toContain("2 more unread after this one");
     expect(first.reply_markup.inline_keyboard.at(-1)[0]).toEqual({ text: "Won't fix", callback_data: "w:1" });
     await t.db.query("update feedback set status = 'ready' where id in (1, 2)");
-    await hook({ update_id: 3, message: { message_id: 1, chat: { id: CHAT }, text: "/next" } });
+    await hook({ update_id: 3, message: { message_id: 1, chat: { id: CHAT }, from: { id: CHAT }, text: "/next" } });
     expect(calls("sendMessage")[1].text).toContain("This is the last unread letter.");
     await t.db.query("update feedback set status = 'done'");
-    await hook({ update_id: 4, message: { message_id: 2, chat: { id: CHAT }, text: "next" } });
+    await hook({ update_id: 4, message: { message_id: 2, chat: { id: CHAT }, from: { id: CHAT }, text: "next" } });
     expect(calls("sendMessage")[2].text).toBe("All caught up: no unread letters.");
   });
 
@@ -98,9 +98,9 @@ describe("Telegram webhook", () => {
     await hook(press("w:1", 7));
     expect(t.sent).toEqual([]);
     expect(await status(1)).toEqual({ status: "new", note: null });
-    await hook({ update_id: 5, message: { message_id: 3, chat: { id: CHAT }, text: "/start" } });
+    await hook({ update_id: 5, message: { message_id: 3, chat: { id: CHAT }, from: { id: CHAT }, text: "/start" } });
     expect(calls("sendMessage")[0].text).toMatch(/^I tell you about new letters/);
-    await hook({ update_id: 6, message: { message_id: 4, chat: { id: CHAT }, text: "hello", reply_to_message: { message_id: 9, from: { is_bot: true }, text: "I tell you about new letters" } } });
+    await hook({ update_id: 6, message: { message_id: 4, chat: { id: CHAT }, from: { id: CHAT }, text: "hello", reply_to_message: { message_id: 9, from: { is_bot: true }, text: "I tell you about new letters" } } });
     expect(calls("sendMessage")[1].text).toMatch(/^Reply to a letter's message \(it starts with 📬\)/);
     await hook(press("delete:1"));
     expect(calls("answerCallbackQuery")[0].text).toBe("That button is from an older version.");
@@ -108,6 +108,53 @@ describe("Telegram webhook", () => {
     expect(calls("answerCallbackQuery")[1].text).toBe("Open it in Postbox to mark it a duplicate again.");
     expect(await status(1)).toEqual({ status: "new", note: null });
     expect((await hook({ nonsense: true })).status).toBe(200);
+  });
+});
+
+describe("only the owner decides", () => {
+  // In a group the chat id is shared, so the sender decides: a member must not be able to write the owner's decision.
+  const GROUP = -1001234567890;
+  const asMember = (update: any) => {
+    const m = update.message ?? update.callback_query;
+    m.from = { id: 999, is_bot: false };
+    return update;
+  };
+
+  it("ignores a reply and a button press from another person in the owner's chat", async () => {
+    await hook(asMember(reply(1, "take over")));
+    await hook(asMember(press("w:1")));
+    await hook(asMember({ update_id: 3, message: { message_id: 1, chat: { id: CHAT }, text: "/next" } }));
+    expect(t.sent).toEqual([]);
+    expect(await status(1)).toEqual({ status: "new", note: null });
+  });
+
+  it("ignores a message without a sender", async () => {
+    await hook({ update_id: 3, message: { message_id: 1, chat: { id: CHAT }, text: "/next" } });
+    expect(t.sent).toEqual([]);
+  });
+
+  it("a group chat id never decides: not for a member, and not for the owner either", async () => {
+    t.env.TELEGRAM_CHAT_ID = String(GROUP);
+    const inGroup = (update: any) => {
+      (update.message ?? update.callback_query.message).chat = { id: GROUP, type: "supergroup" };
+      return update;
+    };
+    await hook(inGroup(reply(1, "member decision")));
+    await hook(inGroup(asMember(reply(1, "member decision"))));
+    await hook(inGroup(asMember(press("w:1"))));
+    await hook(inGroup(press("w:1")));
+    expect(t.sent).toEqual([]);
+    expect(await status(1)).toEqual({ status: "new", note: null });
+  });
+
+  it("connect refuses a chat id that is not a private chat", async () => {
+    for (const id of [String(GROUP), "-42", "@channel", "4 2"]) {
+      t.env.TELEGRAM_CHAT_ID = id;
+      const r = await t.admin("/api/telegram/connect", { method: "POST" });
+      expect(r.status, id).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toContain("private chat");
+    }
+    expect(calls("setWebhook")).toEqual([]);
   });
 });
 

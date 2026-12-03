@@ -245,6 +245,12 @@ describe("detail and PATCH", () => {
     for (const body of [{ agent_note: 7 }, { agent_note: "x".repeat(4001) }]) expect((await patch(1, body)).status).toBe(400);
   });
 
+  it("note and agent_note lose invisible and control characters when stored", async () => {
+    const hidden = "Fix it\u200b\u{E0049}\u{E0067}\u0007";
+    const r = await patch(1, { note: hidden, agent_note: hidden });
+    expect(await r.json()).toMatchObject({ note: "Fix it", agent_note: "Fix it" });
+  });
+
   it("claim: Ready becomes In progress once; a second claim, a letter that is not Ready and a missing one are refused", async () => {
     const claim = (id: number) => t.admin(`/api/feedback/${id}/claim`, { method: "POST" });
     await patch(1, { status: "ready", note: "do it" });

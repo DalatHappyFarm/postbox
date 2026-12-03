@@ -15,14 +15,36 @@ The dashboard words for them are in the [glossary](glossary.md).
   Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
   JSON (kit 0.1.0, still accepted): the same fields plus `screenshot` as base64, stored as attachment 0.
   `text` is required, `kind` is `bug|idea|other`, `platform` is `ios|android|web`; images are JPEG or PNG by magic bytes, and JPEG metadata (EXIF, GPS) is stripped on the server.
-  Check order: project key, allowed origins, rate limit, `Content-Length` (411 if missing, 413 if too large, body unread), counts and sizes, magic bytes, stripping, parallel R2 writes.
+  The header of each image must show at least 1 pixel and at most 40 million (8000 x 5000); otherwise 415.
+  An IPv6 caller counts by its /64 in the rate limit, and an IPv4-mapped IPv6 address counts as the IPv4 address.
+  A mailbox with `MAX_NEW_LETTERS` unread letters (default 1000) answers 429 `mailbox full`, until letters leave the status new.
+  Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
+  Then counts and sizes, magic bytes and pixel count, stripping, and parallel R2 writes.
+  Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
+  It deletes the images of letters older than 90 days, and letters closed more than 180 days ago.
   Returns `{id}`.
 - `POST /api/pair/claim`: trades a one-time `{code}` for `{token}` once.
   See `POST /api/pair` below.
 
-## Admin routes
+## Tokens and roles
 
-Send the header `Authorization: Bearer <ADMIN_TOKEN>`.
+Every route below needs the header `Authorization: Bearer <token>`.
+A missing or wrong token answers 401.
+There are three kinds of token:
+
+- `ADMIN_TOKEN` has the role `admin` and may call every route.
+- A device token (`pbd_` plus 64 hex characters) has the role `admin`.
+  A phone gets one when it claims a "Sign in on your phone" code.
+  The owner can revoke it, see [Phones](#phones).
+- `AGENT_TOKEN` (optional) has the role `agent`.
+  It may call only these routes, and every other route answers `403 {"error": "forbidden for the agent token"}`:
+  - `GET /api/feedback`, `GET /api/feedback/:id` and the image routes.
+  - `POST /api/feedback/:id/claim`.
+  - `PATCH /api/feedback/:id` with only `status` and `agent_note`.
+    `status` must be `new`, `ready`, `doing` or `done`, and the letter must be In progress, or the answer is `409 {"error": "not in progress", "status"}`.
+    A body with `note`, `priority`, `labels` or `duplicate_of`, or with another status, answers 403.
+
+## Admin routes
 
 ### Letters
 
@@ -37,7 +59,7 @@ Send the header `Authorization: Bearer <ADMIN_TOKEN>`.
   The dashboard sends it 5 seconds after Delete (`#`), so Undo just puts the letters back.
 - `POST /api/feedback/bulk`: `{ids: [...], patch: {status?, priority?, labels_add?, labels_remove?}}`, at most 200 ids, one statement; all ids must exist or nothing changes (404).
   Returns `{updated}`.
-- `POST /api/feedback`: add a letter by hand (source `web`, no rate limit): multipart with `meta` (as for submit, plus `project` slug), `photo` files and an optional `thumb`; same limits, magic-byte and JPEG-metadata rules as submit.
+- `POST /api/feedback`: add a letter by hand (source `web`, no rate limit): multipart with `meta` (as for submit, plus `project` slug), `photo` files and an optional `thumb`; same limits, magic-byte, pixel-count and JPEG-metadata rules as submit, and no `MAX_NEW_LETTERS` cap.
   Returns `{id}`.
 - `GET /api/feedback/:id/attachments/:position`, `GET /api/feedback/:id/thumb`, `GET /api/feedback/:id/screenshot` (alias of attachment 0).
 
@@ -56,7 +78,20 @@ Migration `0003_triage.sql` adds them; `pnpm db:migrate` applies it.
 
 - `POST /api/pair`: a one-time code for "Sign in on your phone" (`{code, expires_at}`, 5 minutes); only its SHA-256 is stored.
   `POST /api/pair/claim` (public) trades `{code}` for `{token}` once.
+  The token is a new device token for that phone, never the admin token.
 - `POST /api/telegram/connect`: points the Telegram bot's webhook at this Postbox (`POST /api/telegram`, which only Telegram can call: it checks the secret header) and sets its commands.
   See [Telegram](telegram.md).
+
+### Phones
+
+- `GET /api/devices`: the phones signed in by QR code, oldest first: `[{id, label, created_at, last_used_at, current}]`.
+  `label` is the start of the phone's user agent (at most 100 characters).
+  `current` is true for the phone that sent the request.
+  The token and its hash never leave the server.
+- `DELETE /api/devices/:id`: signs that phone out. Its next request answers 401. Returns `{revoked}`, or 404.
+- `DELETE /api/devices/current`: signs out the phone whose token sent the request (the dashboard calls it on sign out).
+  It answers 404 when the request uses the admin token.
+
+The server sets `last_used_at` at most once an hour for each phone.
 
 The `--json` output of the CLI for these routes is described in the [Agent guide](agent-guide.md#json-shapes-stable).

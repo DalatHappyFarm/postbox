@@ -95,19 +95,41 @@ export function initialFab(stored, position) {
 
 // ---- what is sent along ----
 
-const SENSITIVE = /(^|[_.-])(token|code|key|apikey|secret|session|sid|auth|password|pass|pwd|otp|signature|sig|email|jwt|ticket)([_.-]|$)/i;
+// A query name is secret when one of its words is listed (accessToken counts as access_token) or, with no separators, a long telling word is in it (sessionid).
+const SECRET_WORDS = new Set(["token", "code", "key", "apikey", "secret", "session", "sessionid", "sid", "auth", "password", "pass", "pwd", "passwd", "otp", "signature", "sig", "email", "jwt", "ticket",
+  "reset", "invite", "magic", "link", "credential", "credentials", "hash", "nonce", "state"]);
+const SECRET_PARTS = /token|secret|passw|credential|signature|session|apikey|nonce|email/;
+const secretName = (k) => {
+  const name = k.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return name.split(/[^a-z0-9]+/).some((w) => SECRET_WORDS.has(w)) || SECRET_PARTS.test(name.replace(/[^a-z0-9]/g, ""));
+};
+// What a credential looks like in a path segment or a query value, whatever the name around it.
+const JWT = /eyJ[\w-]*\.[\w-]+\.[\w-]*/;
+const EMAIL = /[^\s@/]+@[^\s@]+\.[^\s@]{2,}/;
+const TOKEN = [
+  /^(?=.*\d)[0-9a-f]{16,}$/i, // object ids, hashes
+  /^[0-9A-HJKMNP-TV-Z]{26}$/, // ULID
+  /^(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z0-9]{20,}$/, // Firestore-style ids (no dashes, so slugs stay)
+  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[\w-]{20,}$/, // base64url tokens with - and _
+];
+const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+// Three or more short dashed words read as a slug ("Top-10-Homestay-Da-Lat-2024"), not a token.
+const SLUG = /^[a-zA-Z0-9]{1,12}(?:-[a-zA-Z0-9]{1,12}){2,}$/;
+const looksSecret = (v) => EMAIL.test(v) || JWT.test(v) || (!SLUG.test(v) && TOKEN.some((r) => r.test(v)));
 const scrub = (params) => {
   for (const k of [...new Set(params.keys())]) {
     if (k.toLowerCase() === "feedback") params.delete(k);
-    else if (SENSITIVE.test(k.replace(/([a-z0-9])([A-Z])/g, "$1_$2"))) params.set(k, "redacted"); // accessToken counts as access_token
+    else if (secretName(k) || params.getAll(k).some(looksSecret)) params.set(k, "redacted");
   }
 };
+const cleanPath = (path) => path.split("/").map((s) => (looksSecret(decode(s)) ? ":id" : s)).join("/");
 const HASH_ROUTE = /^#!?\//;
 
-/** The page address without credentials, secrets in the query or the fragment (kept only for #/ routes, scrubbed too). */
+/** The page address without credentials, secrets in the query, the path or the fragment (kept only for #/ routes, cleaned too); null for anything but http and https. */
 export function cleanUrl(href) {
   let u;
   try { u = new URL(href); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null; // mailto:, tel:, javascript: have no origin and may hold an address
   u.username = ""; u.password = "";
   scrub(u.searchParams);
   let hash = "";
@@ -115,27 +137,20 @@ export function cleanUrl(href) {
   if (m) {
     const r = new URL("http://x" + u.hash.slice(m[0].length - 1)); // "//" after the host would be read as a host, and throw
     scrub(r.searchParams);
-    hash = m[0].slice(0, -1) + r.pathname + r.search;
+    hash = m[0].slice(0, -1) + cleanPath(r.pathname) + r.search;
   }
   const search = u.searchParams.toString();
-  return (u.origin + u.pathname + (search ? "?" + search : "") + hash).slice(0, FIELD_MAX.url);
+  return (u.origin + cleanPath(u.pathname) + (search ? "?" + search : "") + hash).slice(0, FIELD_MAX.url);
 }
 
-const ID = [
-  /^\d+$/,
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  /^(?=.*\d)[0-9a-f]{16,}$/i, // object ids, hashes
-  /^[0-9A-HJKMNP-TV-Z]{26}$/, // ULID
-  /^(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z0-9]{20,}$/, // Firestore-style ids (no dashes, so slugs stay)
-];
-const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const NUMBER_OR_UUID = [/^\d+$/, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i];
 
 /** Screen name from the address: the path (plus a #/ route) with ids folded to `:id`, so letters group by page. */
 export function normalizeScreen(pathname, hash = "") {
   const m = HASH_ROUTE.exec(hash);
   const route = m ? hash.slice(m[0].length - 1).split(/[?#]/)[0] : "";
   const path = route ? String(pathname || "/").replace(/\/+$/, "") + route : String(pathname || "/");
-  const segs = path.split("/").filter(Boolean).map((s) => (ID.some((r) => r.test(s)) ? ":id" : decode(s)));
+  const segs = path.split("/").filter(Boolean).map((s) => { const d = decode(s); return NUMBER_OR_UUID.some((r) => r.test(d)) || looksSecret(d) ? ":id" : d; });
   return ("/" + segs.join("/")).slice(0, FIELD_MAX.screen);
 }
 
@@ -238,10 +253,11 @@ export function cssPath(el, count) {
   return parts.join(" > ");
 }
 
-const SAFE_ATTRS = ["id", "class", "name", "type", "role", "aria-label", "title", "alt", "placeholder", "href", "data-testid"];
-/** The opening tag with a few telling attributes and never a value, for the agent to find the code: `<button class="pay" type="submit">`. */
+// aria-label, title, alt and placeholder are free text that can hold a name or an address, so they are not sent.
+const SAFE_ATTRS = ["id", "class", "name", "type", "role", "href", "data-testid"];
+/** The opening tag with a few telling attributes and never a value, for the agent to find the code: `<button class="pay" type="submit">`. A data-* value over 40 characters is not a test id. */
 export function openingTag(tag, attrs) {
-  const keep = attrs.filter(([k, v]) => SAFE_ATTRS.includes(k) && typeof v === "string" && v.trim())
+  const keep = attrs.filter(([k, v]) => SAFE_ATTRS.includes(k) && typeof v === "string" && v.trim() && !(k.startsWith("data-") && v.trim().length > 40))
     .map(([k, v]) => `${k}="${v.trim().replace(/\s+/g, " ").slice(0, 80).replace(/"/g, "&quot;")}"`);
   return `<${[tag.toLowerCase(), ...keep].join(" ")}>`.slice(0, 500);
 }
@@ -289,6 +305,10 @@ export function placeBadges(frames, width, height, size = BADGE) {
   }
   return placed;
 }
+
+const EDITABLE = '[contenteditable]:not([contenteditable="false" i])';
+/** A form field, an editable element (a rich editor or a chat box holds what the person typed) or an element holding one: its text is never recorded. */
+export const holdsInput = (el) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true || !!el.querySelector(EDITABLE);
 
 /** Whether the element box `r` (a DOMRect) holds the dragged box `b`, with 1 px of slack for sub-pixel layout. */
 export const holds = (r, b) => r.left <= b.x + 1 && r.top <= b.y + 1 && r.right >= b.x + b.w - 1 && r.bottom >= b.y + b.h - 1;

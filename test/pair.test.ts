@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TOKEN, setup } from "./helpers.ts";
 
 describe("sign in on a phone (pair codes)", () => {
-  it("a code from the owner's computer gives a phone the token once; only its hash is stored", async () => {
+  it("a code from the owner's computer gives a phone a token of its own once; only the hashes are stored", async () => {
     const t = await setup();
     const r = await t.admin("/api/pair", { method: "POST", body: "{}" });
     expect(r.status).toBe(200);
@@ -18,7 +18,10 @@ describe("sign in on a phone (pair codes)", () => {
     const ok = await claim(code);
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe("no-store");
-    expect(await ok.json()).toEqual({ token: TOKEN });
+    const { token } = (await ok.json()) as { token: string };
+    expect(token).toMatch(/^pbd_[0-9a-f]{64}$/); // never the admin token
+    expect(token).not.toBe(TOKEN);
+    expect((await t.call("/api/feedback", { headers: { authorization: `Bearer ${token}` } })).status).toBe(200);
     expect((await claim(code)).status).toBe(404); // once only
     expect((await t.db.query("select cast(count(*) as int) as n from pair_codes")).rows[0]).toEqual({ n: 0 });
   });

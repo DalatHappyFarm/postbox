@@ -44,6 +44,10 @@ npx wrangler r2 bucket create postbox-shots-staging
 
 # 2. Admin token (generate it with: openssl rand -hex 32)
 npx wrangler pages secret put ADMIN_TOKEN --project-name postbox
+
+# 3. Optional safety net: R2 deletes every object after 90 days. Postbox already deletes images after 90 days (see "Image retention").
+# Run it for the staging bucket too.
+npx wrangler r2 bucket lifecycle add postbox-shots expire-images --expire-days 90
 ```
 
 Then set up one database: D1 or Postgres.
@@ -107,11 +111,34 @@ Run that environment's migrations first.
 | `DB` | D1 binding in `wrangler.toml` | The D1 database. When it exists, Postbox uses it and ignores `DATABASE_URL` |
 | `DATABASE_URL` | Pages secret | Postgres connection string, when you use Postgres |
 | `ADMIN_TOKEN` | Pages secret | Bearer token for the dashboard and the CLI |
+| `AGENT_TOKEN` | Pages secret, optional | Bearer token for a coding agent. It can only read, claim and report on letters, see [Agent token](#agent-token). It must differ from `ADMIN_TOKEN` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | Telegram message when testers send letters, see [Telegram](telegram.md) |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |
 
 Without `DB` and without `DATABASE_URL`, every API route except `GET /api/limits` answers `500 {"error":"misconfigured"}`.
+
+## Agent token
+
+A coding agent that works the queue needs a token.
+Do not give it the `ADMIN_TOKEN`.
+With that token, the agent can set letters Ready, delete them and change allowed origins.
+Make a second token for the agent, and set it as a Pages secret:
+
+```sh
+openssl rand -hex 32    # prints the token
+npx wrangler pages secret put AGENT_TOKEN --project-name postbox
+scripts/deploy.sh main  # a new deployment reads the new secret
+```
+
+The agent runs `postbox login https://<your-project>.pages.dev <AGENT_TOKEN>`.
+The agent token can list and read letters and images, and claim a Ready letter.
+On a letter that is In progress, it can set the agent's note and the status.
+It cannot do anything else, see [Agent guide](agent-guide.md#the-agent-token).
+
+If `AGENT_TOKEN` has the same value as `ADMIN_TOKEN`, every route except `GET /api/limits` and `POST /api/submit` answers `500 misconfigured`.
+This stops an agent token that has all the rights of the admin token.
+To rotate the token, put a new value and deploy again.
 
 ## Limits
 
@@ -121,6 +148,7 @@ A missing or invalid value falls back to the default.
 To change one, edit `wrangler.toml` and redeploy.
 Clients follow a change through `GET /api/limits`.
 The server enforces every limit itself.
+`GET /api/limits` shows the size limits only, not the rate limits and not `MAX_NEW_LETTERS`.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -132,6 +160,7 @@ The server enforces every limit itself.
 | `RATE_PER_DEVICE_HOUR` | 20 | Submits per device and IP per hour |
 | `RATE_PER_IP_HOUR` | 100 | Submits per IP per hour, whatever device id is sent |
 | `RATE_PER_PROJECT_HOUR` | 200 | Submits per project per hour |
+| `MAX_NEW_LETTERS` | 1000 | Unread letters (status new) per project. A submit over it answers 429 `mailbox full` |
 
 ## Deploy from CI
 
@@ -139,14 +168,17 @@ The Deploy workflow (`.github/workflows/deploy.yml`) deploys on every push to `m
 It runs the checks, migrates and deploys staging, checks that staging answers, and then does the same for production.
 Without the variable `CLOUDFLARE_ACCOUNT_ID` (a fork, say) the job is skipped.
 
-Set these in the repository settings:
+Create the environment `production` in the repository settings (Settings > Environments), and allow only the branch `main` to deploy to it.
+Put the secrets in that environment, not in the repository secrets.
+A workflow run from another branch then gets no secrets, so a person with write access cannot deploy a branch to production.
+Set the variables in the repository settings.
 
 | Name | Kind | Meaning |
 |---|---|---|
 | `CLOUDFLARE_ACCOUNT_ID` | variable | Your Cloudflare account id |
-| `CLOUDFLARE_API_TOKEN` | secret | A token with Account > Cloudflare Pages > Edit |
-| `DATABASE_URL_STAGING` | secret | Connection string of the staging database |
-| `DATABASE_URL_PRODUCTION` | secret | Connection string of the production database |
+| `CLOUDFLARE_API_TOKEN` | environment secret | A token with Account > Cloudflare Pages > Edit |
+| `DATABASE_URL_STAGING` | environment secret | Connection string of the staging database |
+| `DATABASE_URL_PRODUCTION` | environment secret | Connection string of the production database |
 | `D1_DATABASE` | variable, D1 only | Name of the production D1 database. Use it instead of `DATABASE_URL_PRODUCTION` |
 | `D1_DATABASE_STAGING` | variable, D1 only | Name of the staging D1 database (under `env.preview`). Use it instead of `DATABASE_URL_STAGING` |
 | `PAGES_PROJECT` | variable, optional | Replaces `name` in `wrangler.toml` for the deploy |
@@ -191,15 +223,24 @@ cd packages/cli && pnpm link --global
 
 ## Image retention
 
-Postbox does not delete images by itself.
-Images are meant to be deleted after 90 days, so add a lifecycle rule to your bucket:
+Postbox keeps the promise to testers that it deletes images after 90 days.
+Every submit runs a clean-up, after the checks and before it stores the letter:
 
-```sh
-npx wrangler r2 bucket lifecycle add postbox-shots expire-images --expire-days 90
-```
+- It deletes the images of letters that came in more than 90 days ago from R2, whatever the status of the letter.
+  The letter stays, and a brief lists the image as `gone`.
+  Postbox records the delete in the column `images_purged_at`, so it does the work once.
+- It deletes closed letters (Done, Won't fix or Duplicate), with their images, 180 days after the last change.
+- It works on at most 200 letters of each kind per submit, so a submit never does a large job.
+  A mailbox with old data and no new letters keeps that data until the next submit.
+- The R2 delete runs after the response.
+  If it fails, Postbox tries again on the next submit.
 
-Do the same for the staging bucket if you keep real data there.
-A brief lists an image that was deleted as `gone`, and the rest of the brief still works.
+The clean-up needs the migration `0015_images_purged.sql` (Postgres) or `0003_images_purged.sql` (D1).
+It cleans up old letters over the next submits, 200 at a time.
+
+As an extra safety net, you can add a lifecycle rule to the bucket.
+It also deletes images that Postbox lost track of, for example after a failed delete of a closed letter.
+See the optional command in [Setup](#setup).
 Mention this retention in your privacy policy, see [Security and privacy](security-and-privacy.md).
 
 ## Updating
