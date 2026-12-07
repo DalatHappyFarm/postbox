@@ -201,6 +201,8 @@ textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-c
     padding-bottom: env(safe-area-inset-bottom, 0px); }
   .panel::backdrop { background: rgba(0,0,0,.32); }
 }
+/* iOS Safari zooms the page when a field under 16px gets focus, and the panel then runs off the screen. */
+@media (pointer: coarse) { textarea, input { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .fab, .shot img { transition: none; } .shot.wait { animation: none; } }
 `;
 
