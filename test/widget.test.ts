@@ -329,3 +329,12 @@ group("web widget helpers", () => {
     expect(trail.map((e) => e.n)).toEqual(Array.from({ length: 10 }, (_, n) => n + 4));
   });
 });
+
+group("panel CSS", () => {
+  it("keeps form fields at 16px on touch screens, so iOS does not zoom the page on focus", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("../public/widget/app.js", import.meta.url), "utf8");
+    expect(css).toMatch(/@media \(pointer: coarse\) \{ textarea, input \{ font-size: 16px; \} \}/);
+  });
+});
+
