@@ -403,7 +403,7 @@ export function errorKey(status, error) {
 export const STRINGS = {
   en: {
     button: "Send feedback", move: "drag to move", title: "Send feedback", close: "Close",
-    consent: "Your note, a screenshot of this page, any images you add, the page's recent errors and your last clicks on it (never what you type) go to the team that builds this site. Images are deleted after 90 days.",
+    consent: "Your note, a screenshot of this page, any images you add and the parts of the page you mark go to the team that builds this site. With them go this page's address, your browser, system, screen size and language, the page's recent errors, your last clicks on it (never what you type) and a random device id kept in this browser. Images are deleted after 90 days.",
     consentOk: "OK, continue",
     kinds: { bug: "Bug", idea: "Idea", other: "Other" }, kindLabel: "Kind",
     placeholder: "What happened, or what would help?", textLabel: "Your note",
@@ -426,7 +426,7 @@ export const STRINGS = {
   },
   vi: {
     button: "Gửi góp ý", move: "kéo để di chuyển", title: "Gửi góp ý", close: "Đóng",
-    consent: "Ghi chú, ảnh chụp trang này, ảnh bạn thêm, các lỗi gần đây của trang và các thao tác gần nhất của bạn trên trang (không gồm nội dung bạn gõ) sẽ được gửi cho đội làm website. Ảnh được xoá sau 90 ngày.",
+    consent: "Ghi chú, ảnh chụp trang này, ảnh bạn thêm và các phần của trang bạn đánh dấu sẽ được gửi cho đội làm website. Gửi kèm: địa chỉ trang này, trình duyệt, hệ điều hành, kích thước màn hình và ngôn ngữ của bạn, các lỗi gần đây của trang, các thao tác gần nhất của bạn trên trang (không gồm nội dung bạn gõ) và một mã thiết bị ngẫu nhiên lưu trong trình duyệt này. Ảnh được xoá sau 90 ngày.",
     consentOk: "Đồng ý, tiếp tục",
     kinds: { bug: "Lỗi", idea: "Ý tưởng", other: "Khác" }, kindLabel: "Loại",
     placeholder: "Có gì chưa ổn, hoặc điều gì sẽ giúp bạn?", textLabel: "Ghi chú của bạn",

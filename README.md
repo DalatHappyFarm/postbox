@@ -85,7 +85,7 @@ Place order does nothing. The delivery time is cut off too.
 - Web widget: one script tag, a screenshot, marks on the page, and a "Hide" switch for private data.
 - On the web, the last 10 steps and the page's recent errors go along.
 - React Native kit: shake or tap, an automatic screenshot, photos from the library or the camera.
-- Testers consent once, and nothing is sent until they tap Send.
+- Testers consent once. The panel reads `GET /api/limits` when it opens, with no note, image or id; the letter is sent only when the tester taps Send.
 
 **Triage** ([triage spec](docs/design/triage-spec.md), [Telegram](docs/telegram.md))
 - Dashboard: keyboard triage, priority, labels, duplicates, bulk actions and a large photo viewer.

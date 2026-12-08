@@ -14,7 +14,7 @@ const SHIFT = "data-postbox-shift";
 const RED = "#e5484d";
 const GREY = "#8e8e93"; // what covers a secret, in the screenshot and on the page while marking
 const MASK = 'input[type="password"], [autocomplete^="cc-"], [data-postbox-mask]';
-const KEY = { consent: "postbox.consent.v3", device: "postbox.device-id.v1", tester: "postbox.tester.v1", draft: "postbox.draft.v1:", fab: "postbox.button-position.v1" };
+const KEY = { consent: "postbox.consent.v4", device: "postbox.device-id.v1", tester: "postbox.tester.v1", draft: "postbox.draft.v1:", fab: "postbox.button-position.v1" };
 
 // localStorage can be missing or throw (private mode, blocked site data): fall back to memory for this page.
 const memory = new Map();
