@@ -20,6 +20,11 @@ const letterMsg = (id: number, message_id = 500) => ({ message_id, chat: { id: C
 const reply = (id: number, text: unknown, chat = CHAT) => ({ update_id: 1, message: { message_id: 600, chat: { id: chat }, from: { id: CHAT, is_bot: false }, text, reply_to_message: letterMsg(id) } });
 const press = (data: string, chat = CHAT, message = letterMsg(1)) => ({ update_id: 2, callback_query: { id: "cb1", data, from: { id: CHAT }, message: { ...message, chat: { id: chat } } } });
 const status = async (id: number) => ((await t.db.query(`select status, note from feedback where id = ${id}`)).rows[0] as { status: string; note: string | null });
+const asMember = (update: any) => {
+  const m = update.message ?? update.callback_query;
+  m.from = { id: 999, is_bot: false };
+  return update;
+};
 const calls = (method: string) => t.sent.filter((s) => s.url.endsWith(`/${method}`)).map((s) => s.body);
 
 describe("Telegram webhook", () => {
@@ -64,6 +69,84 @@ describe("Telegram webhook", () => {
     await hook(reply(1, "x".repeat(4001)));
     expect(calls("sendMessage")[3].text).toBe("That is 4001 characters; a decision can be at most 4000.");
     expect(await status(1)).toEqual({ status: "new", note: null });
+  });
+
+  describe("Ready - facts are right", () => {
+    const facts = async (id: number) => Boolean(((await t.db.query(`select facts_confirmed from feedback where id = ${id}`)).rows[0] as any).facts_confirmed);
+    const FACTS_ON = { text: "Ready - facts are right", callback_data: "f:2:1:new" };
+    // The owner's reply readies letter 2; the bot's answer carries the button.
+    const decided = async () => {
+      await hook(reply(2, "Show the address in the footer"));
+      const [said] = calls("sendMessage");
+      t.sent.length = 0;
+      return { ...letterMsg(2), message_id: 700, text: said.text as string, reply_markup: said.reply_markup };
+    };
+
+    it("is offered under the answer to a decision, after Open in Postbox and before Undo; a plain reply leaves the facts unconfirmed", async () => {
+      await hook(reply(2, "Show the address in the footer"));
+      const rows = calls("sendMessage")[0].reply_markup.inline_keyboard;
+      expect(rows.slice(-2)).toEqual([[FACTS_ON], [{ text: "Undo", callback_data: "u:2:new" }, { text: "Next unread", callback_data: "n" }]]);
+      expect(await status(2)).toMatchObject({ status: "ready" });
+      expect(await facts(2)).toBe(false);
+    });
+
+    it("confirms the facts of a Ready letter, keeps the status and the words, and a second tap takes it back", async () => {
+      const msg = await decided();
+      await hook(press("f:2:1:new", CHAT, msg));
+      expect(await facts(2)).toBe(true);
+      expect(await status(2)).toEqual({ status: "ready", note: "Show the address in the footer" });
+      expect(calls("answerCallbackQuery")[0].text).toBe("✓ #2: the facts in the letter are right");
+      const edit = calls("editMessageText")[0];
+      expect(edit).toMatchObject({ chat_id: CHAT, message_id: 700, text: `${msg.text}\n\n✓ #2: the facts in the letter are right` });
+      expect(edit.reply_markup.inline_keyboard.slice(-2)).toEqual([[{ text: "Undo: facts are right", callback_data: "f:2:0:new" }], [{ text: "Undo", callback_data: "u:2:new" }, { text: "Next unread", callback_data: "n" }]]);
+      await hook(press("f:2:0:new", CHAT, { ...msg, text: edit.text }));
+      expect(await facts(2)).toBe(false);
+      expect(calls("editMessageText")[1].text).toBe(`${msg.text}\n\n↩ Undone: the facts in #2 are not confirmed again`); // the earlier outcome line is replaced
+      expect(calls("editMessageText")[1].reply_markup.inline_keyboard.at(-2)).toEqual([FACTS_ON]);
+      expect(await status(2)).toMatchObject({ status: "ready" });
+    });
+
+    it("does nothing for a letter that is not Ready any more, or that is gone", async () => {
+      await hook(press("f:1:1:new")); // letter 1 is unread
+      expect(calls("answerCallbackQuery")[0].text).toBe("#1 is not Ready any more, so nothing changed.");
+      await hook(press("f:99:1:new"));
+      expect(calls("answerCallbackQuery")[1].text).toBe("#99 is not Ready any more, so nothing changed.");
+      await t.db.query("update feedback set status = 'doing' where id = 3");
+      await hook(press("f:3:1:new")); // the agent took it
+      expect(calls("answerCallbackQuery")[2].text).toBe("#3 is not Ready any more, so nothing changed.");
+      expect([await facts(1), await facts(3)]).toEqual([false, false]);
+      expect(calls("editMessageText")).toEqual([]);
+      await hook(press("f:2:1:bogus"));
+      expect(calls("answerCallbackQuery")[3].text).toBe("That button is from an older version.");
+    });
+
+    it("is dropped by a new decision, by Won't fix and by Undo back to unread", async () => {
+      const msg = await decided();
+      await hook(press("f:2:1:new", CHAT, msg));
+      await hook(reply(2, "Show the address and the phone number"));
+      expect(await facts(2)).toBe(false); // new words, new decision
+      await hook(press("f:2:1:new", CHAT, msg));
+      await hook(press("u:2:new", CHAT, msg));
+      expect(await status(2)).toMatchObject({ status: "new" });
+      expect(await facts(2)).toBe(false);
+      await hook(reply(2, "Again"));
+      await hook(press("f:2:1:new", CHAT, msg));
+      await hook(press("w:2"));
+      expect(await facts(2)).toBe(false);
+    });
+
+    it("only the owner presses it", async () => {
+      await hook(reply(2, "Show the address in the footer"));
+      await hook(asMember(press("f:2:1:new")));
+      await hook(press("f:2:1:new", 7));
+      expect(await facts(2)).toBe(false);
+      expect(calls("answerCallbackQuery")).toEqual([]);
+    });
+
+    it("the help text explains it", async () => {
+      await hook({ update_id: 5, message: { message_id: 3, chat: { id: CHAT }, from: { id: CHAT }, text: "/start" } });
+      expect(calls("sendMessage")[0].text).toContain("Ready - facts are right");
+    });
   });
 
   it("Won't fix closes the letter and edits its message to show it, with Undo; Undo restores Unread", async () => {
@@ -114,12 +197,6 @@ describe("Telegram webhook", () => {
 describe("only the owner decides", () => {
   // In a group the chat id is shared, so the sender decides: a member must not be able to write the owner's decision.
   const GROUP = -1001234567890;
-  const asMember = (update: any) => {
-    const m = update.message ?? update.callback_query;
-    m.from = { id: 999, is_bot: false };
-    return update;
-  };
-
   it("ignores a reply and a button press from another person in the owner's chat", async () => {
     await hook(asMember(reply(1, "take over")));
     await hook(asMember(press("w:1")));

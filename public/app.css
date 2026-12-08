@@ -304,10 +304,9 @@ button.del:hover{background:var(--dnbg);color:var(--dntx)}
   .d-main{order:6;position:sticky;bottom:0;z-index:4;background:var(--bg);margin:auto calc(var(--pad) * -1) 0;padding:8px var(--pad) 10px;border-top:1px solid var(--bd);box-shadow:0 -6px 16px #0000001a}
   .d-note{padding-top:20px;border-top:1px solid var(--bd)}
   .letter.has-photo{--ph:min(42dvh,420px)}
-  .d-main{grid-template-columns:1fr 1fr}.big.ready{grid-column:1/-1}
+  .d-main{grid-template-columns:1fr 1fr}
   .big{padding:0 8px}.big svg{display:none}.d-cap{width:100%}.seg kbd{display:none}
 }
-@container detail (min-width:480px) and (max-width:719px){.letter .d-main{display:flex}.letter .d-main .big{flex:1}.letter .d-main .big.ready{flex:2}}
 @media(max-width:699px){.letter{--pad:16px}.l-head .back{display:inline-flex}}
 
 /* decision controls: no card; spacing groups them. Order: the words to the agent, Ready, the other two outcomes, priority, labels, the rest. */
@@ -317,13 +316,13 @@ button.del:hover{background:var(--dnbg);color:var(--dntx)}
 .decide textarea{min-height:76px}
 .d-note{display:grid;gap:6px}
 .d-main{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.d-main .big.ready{grid-column:1/-1}
-@container decide (min-width:420px){.d-main{display:flex}.d-main .big{padding:0 16px}.d-main .big.ready{padding:0 20px}}
+@container decide (min-width:420px){.d-main .big{padding:0 16px}}
 @container decide (max-width:419px){.big{padding:0 8px}.big svg{display:none}.d-cap{width:100%}.seg kbd{display:none}}
 .big{min-height:40px;justify-content:center;white-space:nowrap}
 .big.ready{background:var(--br);border-color:var(--br);color:var(--inv)}
 .big.ready:hover{background:var(--brh);border-color:var(--brh)}
 .big.ready kbd{color:var(--inv);background:transparent;border-color:#ffffff80}
+.big.facts{border-color:var(--br);color:var(--br)}
 .big.on:not(.ready){background:var(--sel);border-color:var(--br)}
 .d-rest{display:grid;gap:20px}
 .d-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

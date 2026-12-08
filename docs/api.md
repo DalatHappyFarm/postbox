@@ -41,6 +41,7 @@ There are three kinds of token:
   - `GET /api/feedback`, `GET /api/feedback/:id` and the image routes.
   - `POST /api/feedback/:id/claim`.
   - `PATCH /api/feedback/:id` with only `status` and `agent_note`.
+    A body with `facts_confirmed` answers 403, whatever its value.
     `status` must be `new`, `ready`, `doing` or `done`, and the letter must be In progress, or the answer is `409 {"error": "not in progress", "status"}`.
     A body with `note`, `priority`, `labels` or `duplicate_of`, or with another status, answers 403.
 
@@ -50,9 +51,11 @@ There are three kinds of token:
 
 - `GET /api/feedback`: filters `project`, `status` (comma list, `new,ready`), `kind`, `screen`, `build`, `priority` (`0`-`3` or `none`), `label`, `source` (`app|web`), `q` (case-insensitive search in the text, the decision and the agent's note); `sort` is `new` (default), `old` or `priority` (priority, then oldest); `limit` (max 200) and `cursor`.
   The first page (no `cursor`) also carries `counts`: `{status: {new, ready, doing, done, wont_fix, duplicate}, screen: [{screen, n}]}` with the top 20 screens, computed for the same `project`, `kind` and `q` but not the other filters, in two grouped queries.
-- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `attachments` and `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one).
+- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `facts_confirmed`, `attachments` and `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one).
+  Every letter, in the list too, carries `facts_confirmed` (a boolean, `false` by default): see [Facts confirmation](#facts-confirmation).
 - `PATCH /api/feedback/:id`: any of `status`, `note` (the owner's decision for the agent), `agent_note` (the agent's own note: progress, or what it changed and how it checked; the CLI writes it), `priority` (0 urgent, 1 high, 2 normal, 3 low, `null` unset), `labels` (at most 8 of 1-32 characters `a-z0-9-`), `duplicate_of` (id in the same project; sets status `duplicate`; `null` clears it).
   Leaving the `duplicate` status drops the pointer.
+  `facts_confirmed` (a boolean) goes with the Ready decision, see [Facts confirmation](#facts-confirmation).
 - `POST /api/feedback/:id/claim`: Ready to In progress in one statement, so two agents cannot both take a letter; returns the letter, or 409 `{error: "not ready", status}`.
 - `POST /api/feedback/delete`: `{ids: [...]}`, at most 200; deletes the letters and their images for good, in one statement, all or nothing (404 if an id does not exist); letters that were duplicates of a deleted letter go back to Unread.
   Returns `{deleted, back_to_unread}`.
@@ -62,6 +65,25 @@ There are three kinds of token:
 - `POST /api/feedback`: add a letter by hand (source `web`, no rate limit): multipart with `meta` (as for submit, plus `project` slug), `photo` files and an optional `thumb`; same limits, magic-byte, pixel-count and JPEG-metadata rules as submit, and no `MAX_NEW_LETTERS` cap.
   Returns `{id}`.
 - `GET /api/feedback/:id/attachments/:position`, `GET /api/feedback/:id/thumb`, `GET /api/feedback/:id/screenshot` (alias of attachment 0).
+
+### Facts confirmation
+
+A letter from a stranger can hold a phone number, an address, a price, opening hours or a link.
+`facts_confirmed` is the owner's word that the facts in the letter are right.
+The brief tells the agent which one it is.
+Either the agent uses the facts as written, or it writes `[to confirm]` in their place and lists them in the report.
+
+- Send it with the Ready decision: `PATCH /api/feedback/:id` with `{"status": "ready", "note": "...", "facts_confirmed": true}`.
+  `true` is only valid together with `status: "ready"`, or the answer is `400 {"error": "facts_confirmed needs status ready"}`.
+  A value that is not a boolean answers `400 {"error": "invalid facts_confirmed"}`.
+- Every Ready decision from the owner sets the flag from its own request: without `facts_confirmed`, it is `false`.
+  So a letter set to Ready again does not keep an older confirmation.
+- The server clears it (`false`) when the letter goes to a status other than Ready or In progress, for example back to Unread.
+  It also clears it when the decision text (`note`) changes, and on a bulk status change (except to In progress).
+  A claim, a note from the agent and a hand-back to Ready leave it as it is.
+- The agent token can never set it: a body with `facts_confirmed` answers 403.
+- `{"facts_confirmed": false}` alone takes the confirmation back.
+- Telegram: the bot's answer to a decision has a button "Ready - facts are right", see [Telegram](telegram.md).
 
 ### Statuses
 

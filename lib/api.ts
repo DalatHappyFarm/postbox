@@ -393,11 +393,13 @@ async function patch(id: number, req: Request, store: Store, L: Limits, role: Ro
   }
   if (!b || typeof b !== "object" || Array.isArray(b)) return fail(400, "invalid json");
   const has = (k: string) => b[k] !== undefined;
-  if (!["status", "note", "agent_note", "priority", "labels", "duplicate_of"].some(has)) return fail(400, "status, note, agent_note, priority, labels or duplicate_of required");
-  // The agent token only reports on a letter it holds: never the owner's fields, never Won't fix or Duplicate.
+  if (!["status", "note", "agent_note", "priority", "labels", "duplicate_of", "facts_confirmed"].some(has)) return fail(400, "status, note, agent_note, priority, labels, duplicate_of or facts_confirmed required");
+  // The agent token only reports on a letter it holds: never the owner's fields (the facts flag included), never Won't fix or Duplicate.
   const agent = role === "agent";
-  if (agent && (["note", "priority", "labels", "duplicate_of"].some(has) || (has("status") && !AGENT_STATUSES.includes(b.status)))) return fail(403, FORBIDDEN);
+  if (agent && (["note", "priority", "labels", "duplicate_of", "facts_confirmed"].some(has) || (has("status") && !AGENT_STATUSES.includes(b.status)))) return fail(403, FORBIDDEN);
   if (has("status") && !STATUSES.includes(b.status)) return fail(400, "invalid status");
+  if (has("facts_confirmed") && typeof b.facts_confirmed !== "boolean") return fail(400, "invalid facts_confirmed");
+  if (b.facts_confirmed === true && b.status !== "ready") return fail(400, "facts_confirmed needs status ready"); // only the owner's Ready decision confirms facts
   for (const k of ["note", "agent_note"]) if (has(k) && b[k] !== null && (typeof b[k] !== "string" || b[k].length > L.MAX_TEXT)) return fail(400, `invalid ${k}`);
   if (has("priority") && !isPrio(b.priority)) return fail(400, "invalid priority");
   const labels = has("labels") ? validLabels(b.labels) : null;
@@ -420,6 +422,8 @@ async function patch(id: number, req: Request, store: Store, L: Limits, role: Ro
       status: typeof dup === "number" ? "duplicate" : b.status ?? null,
       ...(has("note") && { note: clean(b.note) }), ...(has("agent_note") && { agent_note: clean(b.agent_note) }), ...(has("priority") && { priority: b.priority }),
       ...(labels && { labels }), ...(has("duplicate_of") && { dup }), ...(agent && { from: "doing" }),
+      // An owner's Ready decision sets the flag (false when it does not say true); the agent handing a letter back leaves it alone.
+      ...(!agent && (b.status === "ready" || has("facts_confirmed")) && { facts: b.facts_confirmed === true }),
     });
   } catch (e) {
     if (e instanceof DbInvalid) return fail(400, "invalid value");

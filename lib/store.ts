@@ -23,8 +23,11 @@ export type ListQuery = {
   label: string | null; source: string | null; text: string | null; sort: "new" | "old" | "priority"; cursor: { priority: number | null; id: number } | null; limit: number;
 };
 export type Counts = { status: { status: string; n: number }[]; screen: { screen: string; n: number }[] };
-/** `undefined` leaves a field alone. `dup` is the letter it duplicates, or null to clear the pointer. `from`: change the letter only while it has this status. */
-export type LetterPatch = { status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null; from?: string };
+/**
+ * `undefined` leaves a field alone. `dup` is the letter it duplicates, or null to clear the pointer. `from`: change the letter only while it has this status.
+ * `facts` sets facts_confirmed. Left alone, it is still cleared by a status other than ready and doing, and by a changed `note`.
+ */
+export type LetterPatch = { status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null; from?: string; facts?: boolean };
 export type BulkPatch = { status?: string; priority?: number | null; add: string[]; remove: string[] };
 
 export type Store = {
@@ -82,7 +85,7 @@ export type Store = {
   /** Takes the notification slot of a mailbox when none was taken in the last `quietMs`. */
   claimNotify(projectId: number, quietMs: number): Promise<boolean>;
   unreadCount(projectId: number): Promise<number>;
-  /** Status (and the decision, when given) in one statement; returns the status before, or null when the letter is gone. */
+  /** Status (and the decision, when given) in one statement; returns the status before, or null when the letter is gone. A decision (`note`) or a status other than ready and doing clears facts_confirmed. */
   setStatus(id: number, status: string, note?: string): Promise<string | null>;
   /** The oldest unread letter with the number of unread letters, or null. */
   nextUnread(): Promise<Row | null>;

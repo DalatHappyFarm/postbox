@@ -51,6 +51,8 @@ The agent reads a Markdown brief. This is the real brief of the letter in the de
 
 Fix the order request (501) and let the delivery time wrap.
 
+Facts in the letter: NOT confirmed. Do not publish any phone number, address, price, opening hours, email or link taken from the letter text; write [to confirm] in its place and list each one in your report.
+
 ## Text
 
 ```

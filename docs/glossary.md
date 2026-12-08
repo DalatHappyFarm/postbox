@@ -15,6 +15,7 @@ The dashboard and the docs use the UI words.
 | Mailbox | The place letters arrive for one app or website | project (identified by its `slug`) |
 | Unread | A letter nobody has decided yet | status `new` |
 | Ready (the button says "Ready for agent") | The owner decided: a coding agent can work on it | status `ready` |
+| Ready - facts are right | The owner decided, and says the phone numbers, addresses, prices, hours and links in the letter are right | status `ready` with `facts_confirmed` |
 | In progress | An agent claimed the letter | status `doing` |
 | Done | The work is finished and the agent left a note | status `done` |
 | Won't fix | The owner decided not to do it | status `wont_fix` |

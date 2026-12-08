@@ -11,8 +11,8 @@ const lc = (v: string | null | undefined) => (v == null ? null : v.toLowerCase()
 const parse = (v: string | null) => (v === null ? null : JSON.parse(v));
 const where = (conds: string[]) => (conds.length ? ` where ${conds.join(" and ")}` : "");
 
-const LETTER_COLUMNS = `f.id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.priority, f.labels, f.duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at`;
-const asLetter = (r: Row): Row => ({ ...r, labels: JSON.parse(r.labels), has_thumb: !!r.has_thumb });
+const LETTER_COLUMNS = `f.id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority, f.labels, f.duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at`;
+const asLetter = (r: Row): Row => ({ ...r, labels: JSON.parse(r.labels), has_thumb: !!r.has_thumb, facts_confirmed: !!r.facts_confirmed });
 
 function mapError(e: unknown) {
   const m = e instanceof Error ? e.message : String(e);
@@ -149,6 +149,10 @@ export function d1Store(db: D1Database): Store {
       else if (p.dup === null) set("status = case when status = 'duplicate' then 'new' else status end");
       if (p.note !== undefined) set("note = ?, note_lc = ?", p.note, lc(p.note));
       if (p.agent_note !== undefined) set("agent_note = ?, agent_note_lc = ?", p.agent_note, lc(p.agent_note));
+      // facts_confirmed holds only for this decision: another status or another decision text drops it
+      if (p.facts !== undefined) set("facts_confirmed = ?", p.facts ? 1 : 0);
+      else if (p.status !== null && p.status !== "ready" && p.status !== "doing") set("facts_confirmed = 0");
+      else if (p.note !== undefined) set("facts_confirmed = case when note is ? then facts_confirmed else 0 end", p.note);
       if (p.priority !== undefined) set("priority = ?", p.priority);
       if (p.labels !== undefined) set("labels = ?", JSON.stringify(p.labels));
       // leaving the duplicate status, or clearing the pointer, drops the pointer
@@ -166,7 +170,7 @@ export function d1Store(db: D1Database): Store {
     },
     async bulk(ids, p) {
       const sets: string[] = [], v: unknown[] = [];
-      if (p.status !== undefined) { sets.push("status = ?", "duplicate_of = null"); v.push(p.status); }
+      if (p.status !== undefined) { sets.push("status = ?", "duplicate_of = null"); v.push(p.status); if (p.status !== "doing") sets.push("facts_confirmed = 0"); }
       if (p.priority !== undefined) { sets.push("priority = ?"); v.push(p.priority); }
       // Existing labels plus the added ones, minus the removed ones, each once, in order.
       sets.push(`labels = (select json_group_array(l) from (
@@ -250,6 +254,7 @@ export function d1Store(db: D1Database): Store {
       const sets = ["status = ?"], v: unknown[] = [status];
       if (note !== undefined) { sets.push("note = ?", "note_lc = ?"); v.push(note, lc(note)); }
       if (status !== "duplicate") sets.push("duplicate_of = null");
+      if (note !== undefined || (status !== "ready" && status !== "doing")) sets.push("facts_confirmed = 0");
       sets.push(`updated_at = ${NOW}`);
       // The select runs first inside the batch, so it sees the status before the update.
       const [prev] = await batch([st("select status from feedback where id = ?", id), st(`update feedback set ${sets.join(", ")} where id = ?`, ...v, id)]);

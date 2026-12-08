@@ -14,7 +14,7 @@ describe("Store output", () => {
     const near = (v: string) => Math.abs(Date.parse(v) - Date.now()) < 10_000;
 
     const item = ((await (await t.admin("/api/feedback")).json()) as any).items[0];
-    expect(Object.keys(item)).toEqual(["id", "project", "kind", "text", "status", "note", "agent_note", "priority", "labels", "duplicate_of", "source", "screen", "app_version", "build", "platform", "device", "os", "locale", "url", "attachment_count", "has_thumb", "created_at", "updated_at"]);
+    expect(Object.keys(item)).toEqual(["id", "project", "kind", "text", "status", "note", "agent_note", "facts_confirmed", "priority", "labels", "duplicate_of", "source", "screen", "app_version", "build", "platform", "device", "os", "locale", "url", "attachment_count", "has_thumb", "created_at", "updated_at"]);
     expect(item).toMatchObject({ id, priority: 1, labels: ["ui"], duplicate_of: null, attachment_count: 1, has_thumb: true });
     expect(typeof item.id).toBe("number");
     expect(item.created_at).toMatch(ISO);

@@ -77,7 +77,7 @@ export function pgStore(raw: Sql): Store {
       const cid = q.cursor?.id ?? null;
       const cp = q.cursor?.priority ?? null;
       // A tagged template cannot splice raw SQL, so a null parameter means "no filter".
-      const rowsP = sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at
+      const rowsP = sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at
         from feedback f join projects p on p.id = f.project_id
         where (${project}::text is null or p.slug = ${project}::text)
           and (${statusCsv}::text is null or f.status = any(string_to_array(${statusCsv}::text, ',')))
@@ -110,7 +110,7 @@ export function pgStore(raw: Sql): Store {
       return { rows, counts: counts && { status: counts[0] as any, screen: counts[1] as any } };
     },
     async letter(id) {
-      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail,
+      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail,
         coalesce(f.marks, case when f.element is not null then jsonb_build_array(f.element || '{"type": "element"}') end) as marks,
         coalesce((select json_agg(json_build_object('position', a.position, 'kind', a.kind, 'bytes', a.bytes, 'content_type', a.content_type) order by a.position) from attachments a where a.feedback_id = f.id), '[]'::json) as attachments,
         coalesce((select json_agg(json_build_object('id', d.id::int, 'text', left(split_part(d.text, E'\n', 1), 200), 'attachment_count', d.attachment_count::int) order by d.id) from feedback d where d.duplicate_of = f.id), '[]'::json) as duplicates
@@ -132,6 +132,10 @@ export function pgStore(raw: Sql): Store {
                       when ${dup === null}::boolean and status = 'duplicate' then 'new' else status end,
         note = case when ${has(p.note)}::boolean then ${p.note ?? null}::text else note end,
         agent_note = case when ${has(p.agent_note)}::boolean then ${p.agent_note ?? null}::text else agent_note end,
+        -- facts_confirmed holds only for this decision: another status or another decision text drops it
+        facts_confirmed = case when ${has(p.facts)}::boolean then ${p.facts ?? false}::boolean
+                               when ${status !== null && status !== "ready" && status !== "doing"}::boolean then false
+                               when ${has(p.note)}::boolean and note is distinct from ${p.note ?? null}::text then false else facts_confirmed end,
         priority = case when ${has(p.priority)}::boolean then ${p.priority ?? null}::smallint else priority end,
         labels = case when ${has(p.labels)}::boolean then array(select jsonb_array_elements_text(${JSON.stringify(p.labels ?? [])}::jsonb)) else labels end,
         -- leaving the duplicate status, or clearing the pointer, drops the pointer
@@ -157,6 +161,7 @@ export function pgStore(raw: Sql): Store {
             labels = array(select distinct l from unnest(f.labels || array(select jsonb_array_elements_text(${JSON.stringify(p.add)}::jsonb))) l
                            where l <> all (array(select jsonb_array_elements_text(${JSON.stringify(p.remove)}::jsonb))) order by l),
             duplicate_of = case when ${p.status ?? null}::text is not null then null else f.duplicate_of end,
+            facts_confirmed = case when ${p.status !== undefined && p.status !== "doing"}::boolean then false else f.facts_confirmed end,
             updated_at = now()
           where f.id in (select id from want) and (select count(*) from feedback where id in (select id from want)) = ${ids.length}
           returning 1)
@@ -243,6 +248,7 @@ export function pgStore(raw: Sql): Store {
         update feedback f set status = ${status},
           note = case when ${note !== undefined}::boolean then ${note ?? null}::text else f.note end,
           duplicate_of = case when ${status}::text <> 'duplicate' then null else f.duplicate_of end,
+          facts_confirmed = case when ${note !== undefined || (status !== "ready" && status !== "doing")}::boolean then false else f.facts_confirmed end,
           updated_at = now()
         from old where f.id = old.id returning old.status as prev`;
       return rows[0]?.prev ?? null;

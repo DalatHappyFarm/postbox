@@ -183,7 +183,7 @@ export const stateQuery = (s, extra = {}) => listQuery({ ...s, status: viewStatu
 export function shortcutAction(key, pendingG = false) {
   if (pendingG) return { action: key === "i" ? "allMail" : null, pendingG: false };
   if (key === "g") return { action: null, pendingG: true };
-  const simple = { j: "next", k: "prev", Enter: "open", r: "ready", w: "wont", d: "dup", l: "label", s: "skip", u: "unread", e: "done", z: "undo",
+  const simple = { j: "next", k: "prev", Enter: "open", r: "ready", f: "readyFacts", w: "wont", d: "dup", l: "label", s: "skip", u: "unread", e: "done", z: "undo",
     x: "select", t: "triage", n: "new", "/": "search", "?": "help", " ": "viewer", "#": "delete", Delete: "delete" };
   if (simple[key]) return { action: simple[key], pendingG: false };
   if (/^[1-4]$/.test(key)) return { action: `priority:${Number(key) - 1}`, pendingG: false };
@@ -217,14 +217,18 @@ export function undoStack(limit = 30) {
 
 /** Undo patches: the old values of the fields a patch touched, grouped so identical ones can go in one bulk call. */
 export function undoGroups(before, patch) {
-  const fields = Object.keys(patch).filter((k) => ["status", "note", "priority", "labels", "duplicate_of"].includes(k));
+  const fields = Object.keys(patch).filter((k) => ["status", "note", "priority", "labels", "duplicate_of", "facts_confirmed"].includes(k));
   // a status change clears duplicate_of, and a new duplicate_of sets the status: restore both together
   if (patch.status && !fields.includes("duplicate_of")) fields.push("duplicate_of");
+  // a status or a new decision text can drop the facts flag, so the old value goes back with them
+  if ((patch.status || patch.duplicate_of != null || "note" in patch) && !fields.includes("facts_confirmed")) fields.push("facts_confirmed");
   if (patch.duplicate_of !== undefined && !fields.includes("status")) fields.push("status");
   const groups = new Map();
   for (const i of before) {
     const prev = {};
     for (const k of fields) prev[k] = i[k] === undefined ? null : i[k];
+    // The server takes true only with status ready; a letter that was not Ready goes back unconfirmed.
+    if ("facts_confirmed" in prev) prev.facts_confirmed = prev.facts_confirmed === true && (prev.status ?? i.status) === "ready";
     const key = JSON.stringify(prev);
     if (!groups.has(key)) groups.set(key, { ids: [], prev });
     groups.get(key).ids.push(i.id);
@@ -291,6 +295,10 @@ export function fenced(text) {
   return [f, s, f];
 }
 
+// The owner's word on the facts in the letter. Same two lines in packages/cli/src/index.ts; only the owner's Ready decision turns the flag on.
+const FACTS_YES = "Facts in the letter: confirmed by the owner, use them as written.";
+const FACTS_NO = "Facts in the letter: NOT confirmed. Do not publish any phone number, address, price, opening hours, email or link taken from the letter text; write [to confirm] in its place and list each one in your report.";
+
 /** Same markdown as `postbox show` (packages/cli/src/index.ts), plus the decision; the photos are named, the CLI downloads them. */
 export function brief(i) {
   const row = (k, v) => (v == null || v === "" || (Array.isArray(v) && !v.length) ? [] : [`- ${k}: ${line(Array.isArray(v) ? v.join(", ") : v)}`]);
@@ -308,7 +316,7 @@ export function brief(i) {
     ...data("platform", i.platform), ...data("device", i.device), ...data("os", i.os), ...data("locale", i.locale), ...data("url", i.url),
     ...row("created", i.created_at),
     ...(i.attachment_count ? [`Photos: ${i.attachment_count}, run postbox show ${i.id} to download them`] : []),
-    ...(i.note ? ["", "## Decision for the agent", "", term(i.note)] : []),
+    ...(i.note || ["ready", "doing"].includes(i.status) ? ["", "## Decision for the agent", "", ...(i.note ? [term(i.note), ""] : []), i.facts_confirmed === true ? FACTS_YES : FACTS_NO] : []),
     "",
     "## Text",
     "",
@@ -317,7 +325,7 @@ export function brief(i) {
     ...(i.trail?.length ? ["", `## Steps before sending (${i.trail.length})`, "", ...fenced(i.trail.map((s) => `- ${stepLine(s)}`).join("\n"))] : []),
     ...(i.agent_note ? ["", "## Agent's note", "", ...fenced(i.agent_note)] : []),
     ...(i.logs?.length ? ["", `## Page errors and failed requests (${i.logs.length})`, "", ...fenced(i.logs.map((e) => `- ${logLine(e)}`).join("\n"))] : []),
-    ...(i.duplicates?.length ? ["", "## Duplicates folded in", "", ...fenced(i.duplicates.map((d) => `- #${d.id}: ${line(d.text)}`).join("\n"))] : []),
+    ...(i.duplicates?.length ? ["", "## Duplicates folded in", "", "Facts in them are never confirmed.", "", ...fenced(i.duplicates.map((d) => `- #${d.id}: ${line(d.text)}`).join("\n"))] : []),
   ].join("\n");
 }
 
