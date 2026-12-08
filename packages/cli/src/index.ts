@@ -67,6 +67,10 @@ function migrateConfig(d: Deps) {
 
 function config(d: Deps) {
   migrateConfig(d);
+  // The token saved by `postbox login` belongs to the URL saved with it: it never goes to a URL from the environment.
+  if (d.env.POSTBOX_URL && !d.env.POSTBOX_TOKEN) {
+    throw new Error("POSTBOX_URL is set but POSTBOX_TOKEN is not. The token from `postbox login` belongs to the server you logged in to, so the CLI does not send it to POSTBOX_URL. Set POSTBOX_TOKEN, or unset POSTBOX_URL.");
+  }
   let file: { url?: string; token?: string } = {};
   try {
     file = JSON.parse(readFileSync(d.configPath, "utf8"));
@@ -252,7 +256,7 @@ function parse(argv: string[]) {
         project: { type: "string" }, status: { type: "string" }, kind: { type: "string" },
         json: { type: "boolean" }, note: { type: "string" }, priority: { type: "string" }, label: { type: "string" },
         screen: { type: "string" }, source: { type: "string" }, q: { type: "string" }, sort: { type: "string" }, text: { type: "string" },
-        photo: { type: "string", multiple: true }, any: { type: "boolean" },
+        photo: { type: "string", multiple: true }, any: { type: "boolean" }, help: { type: "boolean", short: "h" },
       },
     });
   } catch (e) {
@@ -264,6 +268,8 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
   const { values, positionals: p } = parse(argv);
   const [cmd, a, b] = p;
   const asJson = (v: unknown) => d.out(JSON.stringify(v, null, 2));
+
+  if (values.help) return d.out(USAGE);
 
   if (cmd === "login" && a && b) {
     mkdirSync(dirname(d.configPath), { recursive: true });
@@ -330,7 +336,7 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
     const all = (await (await api(d, "/api/projects")).json()) as { slug: string; public_key: string }[];
     const box = all.find((x) => x.slug === p[2]);
     if (!box) throw new Error(`no mailbox "${p[2]}"; create it with postbox project add ${p[2]} "Name"`);
-    return d.out(`<script src="${config(d).url}/widget.js" data-key="${box.public_key}" async></script>`);
+    return d.out(`<script src="${config(d).url}/widget.js" data-key="${box.public_key}" referrerpolicy="no-referrer" async></script>`);
   }
   if (cmd === "project" && a === "origins" && p[2]) {
     const want = p.slice(3);

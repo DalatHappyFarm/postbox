@@ -137,7 +137,7 @@ scripts/deploy.sh main
 npm install -g @dalathappyfarm/postbox-cli
 postbox login https://<your-project>.pages.dev <ADMIN_TOKEN>
 postbox project add my-app "My App"      # prints the public key (pbk_...)
-postbox project snippet my-app           # <script src="https://<your-project>.pages.dev/widget.js" data-key="pbk_..." async></script>
+postbox project snippet my-app           # <script src="https://<your-project>.pages.dev/widget.js" data-key="pbk_..." referrerpolicy="no-referrer" async></script>
 ```
 
 Paste that tag into your website, then open the page. Full guide: [docs/self-hosting.md](docs/self-hosting.md).

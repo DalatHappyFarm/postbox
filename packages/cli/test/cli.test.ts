@@ -89,7 +89,7 @@ describe("postbox", () => {
   it("project snippet prints the widget tag for a mailbox, from the configured url without a trailing slash", async () => {
     const h = harness(() => Response.json([{ slug: "app", public_key: "pbk_a" }, { slug: "shop-vn", public_key: "pbk_s" }]));
     await run(["project", "snippet", "shop-vn"], h.d);
-    expect(h.out).toEqual(['<script src="https://hub.test/widget.js" data-key="pbk_s" async></script>']);
+    expect(h.out).toEqual(['<script src="https://hub.test/widget.js" data-key="pbk_s" referrerpolicy="no-referrer" async></script>']);
     expect(h.calls[0].url).toBe("https://hub.test/api/projects");
     await expect(run(["project", "snippet", "nope"], h.d)).rejects.toThrow('no mailbox "nope"');
   });
@@ -103,6 +103,43 @@ describe("postbox", () => {
     expect(h.calls[0].url).toBe("https://x.pages.dev/api/feedback?limit=200");
     h.d.configPath = join(h.dir, "none.json");
     await expect(run(["list"], h.d)).rejects.toThrow("not configured");
+  });
+
+  // The saved token is the admin's secret for one server: it must not travel to a URL that only the environment names.
+  it("sends the token saved by login only to the URL it was saved with", async () => {
+    const h = harness(() => Response.json({ items: [] }));
+    h.d.env = {};
+    await run(["login", "https://saved.test", "saved-secret"], h.d);
+    h.out.length = 0;
+    const auth = (n: number) => (h.calls[n].init.headers as Record<string, string>).authorization;
+
+    // POSTBOX_URL alone: nothing is sent, and the message says what to set
+    h.d.env = { POSTBOX_URL: "https://env.test" };
+    expect(await main(["list"], h.d)).toBe(1);
+    expect(h.errs).toHaveLength(1);
+    expect(h.errs[0]).toMatch(/^POSTBOX_URL is set but POSTBOX_TOKEN is not\./);
+    expect(h.out).toEqual([]);
+    expect(h.calls).toEqual([]);
+    for (const argv of [["queue"], ["show", "42"], ["claim", "42"], ["project", "snippet", "web"], ["add", "--project", "web", "--text", "x", "--photo", "/none.jpg"]]) {
+      expect(await main(argv, h.d), JSON.stringify(argv)).toBe(1);
+    }
+    expect(h.calls).toEqual([]); // not even the public GET /api/limits of a photo upload
+
+    // both in the environment: that pair, the saved one is not touched
+    h.d.env = { POSTBOX_URL: "https://env.test/", POSTBOX_TOKEN: "env-token" };
+    await run(["list"], h.d);
+    expect([h.calls[0].url, auth(0)]).toEqual(["https://env.test/api/feedback?limit=200", "Bearer env-token"]);
+
+    // nothing in the environment: the saved pair
+    h.d.env = {};
+    await run(["list"], h.d);
+    expect([h.calls[1].url, auth(1)]).toEqual(["https://saved.test/api/feedback?limit=200", "Bearer saved-secret"]);
+
+    // a token alone is the caller's own choice for the saved server, as before
+    h.d.env = { POSTBOX_TOKEN: "agent-token" };
+    await run(["list"], h.d);
+    expect([h.calls[2].url, auth(2)]).toEqual(["https://saved.test/api/feedback?limit=200", "Bearer agent-token"]);
+    expect(JSON.stringify(h.calls.slice(0, 1))).not.toContain("saved-secret");
   });
 
   it("copies the old ~/.config/fh config once, keeps mode 600 and leaves the old file", async () => {
@@ -435,6 +472,16 @@ describe("postbox", () => {
         expect(r.out, JSON.stringify(argv)).toEqual([]);
       }
       expect((await go(["bogus"], never)).err[0]).toMatch(/^usage:\n/);
+    });
+
+    it("0 for --help and -h: the usage on stdout, with or without a command, a configuration or a network", async () => {
+      for (const argv of [["--help"], ["-h"], ["list", "--help"], ["claim", "42", "-h"], ["--json", "--help"]]) {
+        const r = await go(argv, never, {});
+        expect([r.code, r.err, r.calls], JSON.stringify(argv)).toEqual([0, [], []]);
+        expect(r.out, JSON.stringify(argv)).toHaveLength(1);
+        expect(r.out[0], JSON.stringify(argv)).toMatch(/^usage:\n {2}postbox login /);
+      }
+      expect((await go(["--help"], never, {})).out[0]).toBe((await go(["bogus"], never, {})).err[0]); // the same text a usage error prints
     });
 
     it("1 for everything else: the server says no, no configuration, a photo that is not accepted", async () => {
