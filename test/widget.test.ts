@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary } from "../public/widget/lib.js";
+import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos } from "../public/widget/lib.js";
 // Fake tokens built from parts, so secret scanners do not flag a literal token in the source.
 const FAKE_JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
 const SHORT_JWT = ["eyJhbGciOiJIUzI1NiJ9", "abc", "def"].join(".");
@@ -327,6 +327,85 @@ group("web widget helpers", () => {
     const trail: { at: number; n: number }[] = [];
     for (let n = 0; n < 14; n++) pushLog(trail, { at: 1000 + n * 1000, n }, TRAIL_MAX);
     expect(trail.map((e) => e.n)).toEqual(Array.from({ length: 10 }, (_, n) => n + 4));
+  });
+});
+
+group("widget photo picks", () => {
+  // prepare() that ends when the test says so, so that picks overlap the way two quick taps on "Add image" do.
+  const lab = () => {
+    const waiting = new Map<string, () => void>();
+    const prepare = (f: string) => new Promise<string>((ok, fail) => waiting.set(f, () => (f.startsWith("bad") ? fail(new Error("decode")) : ok("ok:" + f))));
+    const finish = async (...names: string[]) => { for (const n of names) { waiting.get(n)!(); await new Promise((r) => setTimeout(r, 0)); } }; // one at a time: the next prepare() starts after the last one ends
+    return { prepare, finish };
+  };
+
+  // Two quick picks of 3 gave 6 thumbnails with a limit of 4: the second pick counted only the images that were finished.
+  it("never holds more than the capacity when a second pick starts while the first is still being prepared", async () => {
+    const { prepare, finish } = lab();
+    let most = 0;
+    const set = makePhotos(() => { most = Math.max(most, set.items.length + set.busy); });
+    const first = set.add(["a1", "a2", "a3"], 4, prepare);
+    expect([first.dropped, set.busy]).toEqual([0, 3]); // the places are taken before the first image is decoded
+    const second = set.add(["b1", "b2", "b3"], 4, prepare);
+    expect([second.dropped, set.busy]).toEqual([2, 4]); // only one more fits
+    await finish("a1", "a2", "a3", "b1");
+    expect([await first.done, await second.done]).toEqual([false, false]);
+    expect(set.items).toEqual(["ok:a1", "ok:a2", "ok:a3", "ok:b1"]);
+    expect([set.busy, most]).toEqual([0, 4]);
+    const third = set.add(["c1"], 4, prepare); // full now: nothing is taken, nothing waits
+    expect([third.dropped, set.items.length, set.busy]).toEqual([1, 4, 0]);
+  });
+
+  it("is busy until the last pick is done, not until the first one ends", async () => {
+    const { prepare, finish } = lab();
+    const set = makePhotos();
+    const first = set.add(["a1"], 6, prepare);
+    const second = set.add(["b1", "b2"], 6, prepare);
+    expect(set.busy).toBe(3);
+    await finish("a1");
+    await first.done;
+    expect(set.busy).toBe(2); // a flag that the first pick cleared would say "done" here
+    await finish("b1", "b2");
+    await second.done;
+    expect([set.busy, set.items.length]).toEqual([0, 3]);
+  });
+
+  it("idle() waits for every pick, so Send never goes without an image that is still being prepared", async () => {
+    const { prepare, finish } = lab();
+    const set = makePhotos();
+    await set.idle(); // nothing to wait for
+    set.add(["a1"], 6, prepare);
+    set.add(["b1", "b2"], 6, prepare);
+    let idle = false;
+    const waiting = set.idle().then(() => { idle = true; });
+    await finish("a1", "b1");
+    expect(idle).toBe(false);
+    await finish("b2");
+    await waiting;
+    expect([idle, set.busy, set.items]).toEqual([true, 0, ["ok:a1", "ok:b1", "ok:b2"]]);
+  });
+
+  it("frees the place of an image that cannot be prepared, and says so", async () => {
+    const { prepare, finish } = lab();
+    const set = makePhotos();
+    const pick = set.add(["bad1", "a1"], 2, prepare);
+    await finish("bad1", "a1");
+    expect(await pick.done).toBe(true);
+    expect([set.busy, set.items]).toEqual([0, ["ok:a1"]]);
+    const again = set.add(["a2"], 2, prepare); // the failed image did not use up the room
+    await finish("a2");
+    expect([again.dropped, await again.done, set.items]).toEqual([0, false, ["ok:a1", "ok:a2"]]);
+  });
+
+  it("keeps an image that finishes after the visitor removed another one", async () => {
+    const { prepare, finish } = lab();
+    const set = makePhotos();
+    const pick = set.add(["a1", "a2"], 4, prepare);
+    await finish("a1");
+    set.items.splice(0, 1); // the panel removes a tile in place
+    await finish("a2");
+    await pick.done;
+    expect(set.items).toEqual(["ok:a2"]);
   });
 });
 

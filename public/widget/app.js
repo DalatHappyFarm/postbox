@@ -3,7 +3,7 @@
 // so it works under a strict CSP (no inline styles, no innerHTML) and the page's CSS cannot reach it.
 import {
   STRINGS, DEFAULT_LIMITS, MAX_EDGE, JPEG_QUALITY, THUMB_EDGE, THUMB_QUALITY,
-  pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, resizeDims,
+  pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims,
   errText, pushLog, logsForSend, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
 } from "./lib.js";
 
@@ -598,13 +598,15 @@ export function start(script, queue = []) {
 
   // ---------- state ----------
   // shot: the JPEG as sent ("pending", "failed" or a Blob); base: the screenshot taken on open, which marks are drawn on.
-  const S = { step: "form", kind: "bug", shot: null, shotTask: null, base: null, baseTask: null, include: true, images: [], marks: [], ctx: null, busy: false, run: 0 };
+  // pics: the images added by the tester ({ blob, url }); a new set for each opening, so a pick that ends after the panel was closed cannot reach the next one.
+  const newPics = () => makePhotos(() => paintTiles());
+  const S = { step: "form", kind: "bug", shot: null, shotTask: null, base: null, baseTask: null, include: true, pics: newPics(), marks: [], ctx: null, busy: false, run: 0 };
   let ui = {};
   const draftKey = KEY.draft + key;
   const readDraft = () => { try { return JSON.parse(store.get(draftKey) || "{}") || {}; } catch { return {}; } };
   const saveDraft = () => { const text = ui.text?.value ?? ""; if (text.trim()) store.set(draftKey, JSON.stringify({ kind: S.kind, text })); else store.del(draftKey); };
   const shotOk = () => S.shot instanceof Blob;
-  const slots = async () => slotsLeft((await loadLimits()).max_attachments, S.include && S.shot !== "failed", S.images.length);
+  const slots = async () => slotsLeft((await loadLimits()).max_attachments, S.include && S.shot !== "failed", S.pics.items.length + S.pics.busy);
 
   function context() {
     const { device, os } = describe(navigator.userAgent, { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, touch: navigator.maxTouchPoints });
@@ -623,7 +625,7 @@ export function start(script, queue = []) {
     S.ctx = context();
     const draft = readDraft();
     S.kind = KINDS.includes(kind) ? kind : KINDS.includes(draft.kind) ? draft.kind : "bug";
-    S.include = true; S.images = []; S.busy = false; S.marks = [];
+    S.include = true; S.pics = newPics(); S.busy = false; S.marks = [];
     S.at = { x: scrollX, y: scrollY }; // where the screenshot was taken; marking happens at the same place
     shoot(); // measured before the panel opens; the clone itself skips the widget
     loadLimits();
@@ -666,14 +668,14 @@ export function start(script, queue = []) {
     S.run++;
     clearTimeout(S.doneTimer);
     if (S.shotUrl) URL.revokeObjectURL(S.shotUrl);
-    S.images.forEach((i) => URL.revokeObjectURL(i.url));
-    S.shot = S.shotUrl = S.base = null; S.images = []; S.marks = [];
+    S.pics.items.forEach((i) => URL.revokeObjectURL(i.url));
+    S.shot = S.shotUrl = S.base = null; S.pics = newPics(); S.marks = [];
     dlg.replaceChildren();
     ui = {};
   });
   // A click on the scrim closes, like a sheet, unless marks or images would be lost.
   dlg.addEventListener("click", (e) => {
-    if (e.target !== dlg || S.marks.length || S.images.length) return;
+    if (e.target !== dlg || S.marks.length || S.pics.items.length || S.pics.busy) return;
     const r = dlg.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
   });
@@ -982,9 +984,9 @@ export function start(script, queue = []) {
     if (!ui.tiles) return;
     const left = await slots();
     if (!ui.tiles) return;
-    const tiles = S.images.map((img, n) => h("div", { class: "tile" },
+    const tiles = S.pics.items.map((img, n) => h("div", { class: "tile" },
       h("img", { src: img.url, alt: `${t.image} ${n + 1}` }),
-      h("button", { type: "button", title: t.remove, "aria-label": `${t.remove} ${n + 1}`, onclick: () => { URL.revokeObjectURL(img.url); S.images.splice(n, 1); paintTiles(); } }, icon("close"))));
+      h("button", { type: "button", title: t.remove, "aria-label": `${t.remove} ${n + 1}`, onclick: () => { URL.revokeObjectURL(img.url); S.pics.items.splice(n, 1); paintTiles(); } }, icon("close"))));
     const add = h("button", { class: "add", type: "button", disabled: left <= 0, title: left <= 0 ? t.full : null, onclick: () => ui.file.click() }, icon("plus"), t.addImage);
     ui.tiles.replaceChildren(...tiles, add, left > 0 ? h("span", { class: "hint" }, t.paste) : "");
   }
@@ -992,19 +994,19 @@ export function start(script, queue = []) {
   async function addFiles(list) {
     const files = [...(list || [])].filter((f) => !f.type || f.type.startsWith("image/"));
     if (!files.length) return;
+    const pics = S.pics;
     const l = await loadLimits();
-    const room = await slots();
-    setError(room < files.length ? t.full : "");
-    for (const file of files.slice(0, room)) {
-      try {
-        const blob = await toJpeg(file, MAX_EDGE, JPEG_QUALITY);
-        if (blob.size > l.max_image_bytes) throw new Error("too large");
-        S.images.push({ blob, url: URL.createObjectURL(blob) });
-      } catch {
-        setError(t.errors.badImage);
-      }
-    }
-    paintTiles();
+    if (pics !== S.pics) return; // the panel was closed meanwhile
+    // add() takes its places in this same tick, so a pick that starts while this one is still working sees them as taken.
+    const { dropped, done } = pics.add(files, slotsLeft(l.max_attachments, S.include && S.shot !== "failed", 0), async (file) => {
+      const blob = await toJpeg(file, MAX_EDGE, JPEG_QUALITY);
+      if (blob.size > l.max_image_bytes) throw new Error("too large");
+      return { blob, url: URL.createObjectURL(blob) };
+    });
+    setError(dropped ? t.full : "");
+    const failed = await done;
+    if (pics !== S.pics) { pics.items.forEach((i) => URL.revokeObjectURL(i.url)); return; } // closed while working: nobody will show these
+    if (failed) setError(t.errors.badImage);
   }
 
   dlg.addEventListener("paste", (e) => {
@@ -1035,11 +1037,12 @@ export function start(script, queue = []) {
     busy(true);
     try {
       const l = await loadLimits();
+      await S.pics.idle(); // images still being prepared go with the letter
       // Wait for the screenshot with the current marks (removing one meanwhile starts a newer one).
       for (let task; S.include && task !== S.shotTask;) { task = S.shotTask; await task; }
       if (run !== S.run) return;
       const shot = S.include && shotOk() ? S.shot : null;
-      const blobs = [...(shot ? [shot] : []), ...S.images.map((i) => i.blob)];
+      const blobs = [...(shot ? [shot] : []), ...S.pics.items.map((i) => i.blob)];
       const bytes = blobs.reduce((n, b) => n + b.size, 0);
       if (blobs.length > l.max_attachments || bytes > l.max_total_bytes) { setError(t.errors.tooLarge); return; }
       const body = new FormData();
@@ -1050,7 +1053,7 @@ export function start(script, queue = []) {
       if (marks.length) meta.marks = marks;
       body.set("meta", JSON.stringify(meta));
       if (shot) body.append("screenshot", shot, "screenshot.jpg");
-      S.images.forEach((i, n) => body.append("photo", i.blob, `photo-${n + 1}.jpg`));
+      S.pics.items.forEach((i, n) => body.append("photo", i.blob, `photo-${n + 1}.jpg`));
       if (blobs.length) {
         const th = await toJpeg(blobs[0], THUMB_EDGE, THUMB_QUALITY).catch(() => null);
         if (th && th.size <= MAX_THUMB_BYTES) body.append("thumb", th, "thumb.jpg");

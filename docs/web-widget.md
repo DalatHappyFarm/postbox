@@ -64,7 +64,7 @@ A single-page app can name its screens with `Postbox.setScreen("Checkout")`.
 The widget sends:
 
 - the note and the kind,
-- the screenshot (unless the tester unticks it) and images,
+- the screenshot (unless the tester unticks it) and images (at most `MAX_ATTACHMENTS` together; the screenshot counts as one),
 - the page address, the screen,
 - the browser and viewport (`device`), the OS, the language,
 - the build and a random per-browser id.
