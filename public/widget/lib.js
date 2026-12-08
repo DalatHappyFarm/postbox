@@ -16,6 +16,45 @@ export function resizeDims(w, h, max = MAX_EDGE) {
 /** Image slots left: max minus the screenshot when included, minus images already added. */
 export const slotsLeft = (max, includeShot, images) => Math.max(0, max - (includeShot ? 1 : 0) - images);
 
+/**
+ * The images of one letter. `add` takes only what fits in `capacity`, counting the images still being prepared, and reserves their places
+ * before the first one is decoded: two picks in a row can never pass the limit. `busy` counts the images taken and not finished.
+ * `add` returns how many files did not fit and `done`, a promise (never rejected) of whether one image could not be prepared;
+ * `idle()` waits until every pick is done.
+ */
+export function makePhotos(changed = () => {}) {
+  const pending = new Set();
+  const set = {
+    items: [],
+    busy: 0,
+    add(files, capacity, prepare) {
+      const take = files.slice(0, Math.max(0, capacity - set.items.length - set.busy));
+      set.busy += take.length;
+      changed();
+      const done = (async () => {
+        let failed = false;
+        for (const f of take) {
+          try {
+            set.items.push(await prepare(f));
+          } catch {
+            failed = true;
+          }
+          set.busy--;
+          changed();
+        }
+        return failed;
+      })();
+      pending.add(done);
+      done.then(() => pending.delete(done));
+      return { dropped: files.length - take.length, done };
+    },
+    async idle() {
+      while (pending.size) await Promise.all(pending);
+    },
+  };
+  return set;
+}
+
 /** 20 s plus 10 s per MB, capped at 90 s (same as the React Native kit). */
 export const sendTimeout = (bytes) => Math.min(90_000, 20_000 + Math.ceil(bytes / (1024 * 1024)) * 10_000);
 
