@@ -441,14 +441,17 @@ function toast(msg, onUndo, ms = 7000) {
 
 /* ---------- actions: one path for single, bulk and triage ---------- */
 
-const PATCH_FIELDS = ["status", "note", "priority", "labels", "duplicate_of"];
+const PATCH_FIELDS = ["status", "note", "priority", "labels", "duplicate_of", "facts_confirmed"];
 
 /** Local effect of a patch; labels_add / labels_remove only exist on bulk. */
 function applyLocal(i, patch) {
+  // The server's rule for the owner's word on the facts: another decision text or a status other than ready and doing drops it, a Ready decision sets it.
+  if ("note" in patch && patch.note !== i.note) i.facts_confirmed = false;
+  if (patch.status) i.facts_confirmed = patch.status === "ready" ? patch.facts_confirmed === true : patch.status === "doing" ? !!i.facts_confirmed : false;
   if (patch.status) i.status = patch.status;
   if ("note" in patch) i.note = patch.note;
   if ("priority" in patch) i.priority = patch.priority;
-  if ("duplicate_of" in patch) { i.duplicate_of = patch.duplicate_of; if (patch.duplicate_of != null) i.status = "duplicate"; }
+  if ("duplicate_of" in patch) { i.duplicate_of = patch.duplicate_of; if (patch.duplicate_of != null) { i.status = "duplicate"; i.facts_confirmed = false; } }
   if (patch.status && patch.status !== "duplicate" && !("duplicate_of" in patch)) i.duplicate_of = null;
   if (patch.labels) i.labels = [...patch.labels];
   if (patch.labels_add) i.labels = [...new Set([...(i.labels || []), ...patch.labels_add])];
@@ -461,6 +464,7 @@ const bulk = async (ids, patch) => { for (let k = 0; k < ids.length; k += 200) a
 
 /** Send a patch for letters. `advance` moves the reading pane to the next letter when the letter leaves the list. */
 async function remote(ids, patch) {
+  await saving; // a decision text saved on leaving the box goes first: the server drops the facts flag when the text changes
   const only = ["status", "priority", "labels_add", "labels_remove"];
   if (ids.length > 1 && Object.keys(patch).every((k) => only.includes(k))) return bulk(ids, patch);
   await Promise.all(ids.map((id) => {
@@ -571,13 +575,14 @@ async function doUndo() {
   while (e?.kind === "delete" && e.sent) e = undo.pop(); // already deleted for good
   if (!e) { toast("Nothing to undo."); return; }
   if (e.kind === "delete") { clearTimeout(e.timer); pendingDel = null; restoreDeleted(e); toast("Undone."); return; }
-  const live = e.before.map((b) => find(b.id)).filter(Boolean);
   for (const r of e.removed) if (!items.includes(r.item)) items.splice(Math.min(r.index, items.length), 0, r.item);
+  const live = e.before.map((b) => find(b.id)).filter(Boolean); // after the letters are back in the list: find() then returns the list's copy, not a stale detail copy
   const groups = undoGroups(e.before, e.patch);
   for (const i of live) { const b = e.before.find((x) => x.id === i.id); Object.assign(i, b); const d = details.get(i.id); if (d) Object.assign(d, b); }
   if (e.decided) tri.done = Math.max(0, tri.done - 1);
   renderList();
   if (e.before.length === 1) openLetter(e.before[0].id); else paintLetter();
+  for (const b of e.before) dirty.add(b.id); // opening the letter asked the server before the patches below land: keep the restored fields over that stale answer
   syncChrome();
   try {
     for (const g of groups) {
@@ -651,11 +656,25 @@ function openLetter(id, push = false) {
 }
 function closeLetter() { saveDraft(); S.letter = 0; commit(); showLetter(); syncChrome(); }
 
+/** Is the owner's word on the facts in force: a Ready or In progress letter whose Ready decision confirmed them. */
+const factsOn = (i) => !!i.facts_confirmed && (i.status === "ready" || i.status === "doing");
+/** Show a changed flag in place: a repaint on blur would swallow the click that caused the blur. */
+function showFacts(i) {
+  $("detail").querySelector(".d-main .facts")?.classList.toggle("on", i.status === "ready" && !!i.facts_confirmed);
+  const tag = $("detail").querySelector(".facts-tag"); if (tag) tag.hidden = !factsOn(i);
+}
+
+let saving = Promise.resolve();
 function saveDraft() {
   const t = $("decision");
   if (!t || !detail || String(detail.id) !== t.dataset.id) return;
   const v = t.value.trim();
-  if (v !== (detail.note || "")) { const id = detail.id; detail.note = v; const li = items.find((x) => x.id === id); if (li) li.note = v; send("PATCH", `/api/feedback/${id}`, { note: v }).catch(() => toast("Could not save the decision text.")); }
+  if (v !== (detail.note || "")) {
+    const id = detail.id, li = items.find((x) => x.id === id);
+    detail.note = v; detail.facts_confirmed = false; if (li) { li.note = v; li.facts_confirmed = false; }
+    showFacts(detail);
+    saving = send("PATCH", `/api/feedback/${id}`, { note: v }).then(() => {}, () => toast("Could not save the decision text."));
+  }
 }
 
 function paintLetter(fresh = false) {
@@ -674,6 +693,8 @@ function paintLetter(fresh = false) {
   const idLine = el("div", "l-id");
   idLine.append(el("h2", "", `#${i.id} · ${boxName(i.project)}`), statusPill(i), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
   if (i.source === "web") idLine.append(el("span", "kind", "added by hand"));
+  const factsTag = el("span", "kind facts-tag", "facts confirmed"); factsTag.hidden = !factsOn(i);
+  idLine.append(factsTag);
   head.append(back, idLine, copy);
 
   const photo = i.attachment_count ? photoArea(i) : null;
@@ -799,10 +820,10 @@ function decisionBlock(i, keepText) {
   const ta = el("textarea"); ta.id = "decision"; ta.dataset.id = i.id; ta.rows = 3; ta.maxLength = 4000;
   ta.value = keepText ?? (i.note || "");
   ta.placeholder = "What should the agent do? Add acceptance criteria. Needed before Ready, optional for the rest.";
-  const hint = el("span", "d-hint small muted", "Enter sends it as Ready, Shift+Enter adds a line, Esc leaves the box");
+  const hint = el("span", "d-hint small muted", "Enter sends it as Ready, Ctrl+Enter as Ready with the facts confirmed, Shift+Enter adds a line, Esc leaves the box");
   ta.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.stopPropagation(); ta.blur(); }
-    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ta.blur(); decide("ready"); }
+    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ta.blur(); decide(e.ctrlKey || e.metaKey ? "readyFacts" : "ready"); }
   });
   ta.addEventListener("blur", saveDraft);
   const note = el("div", "d-note");
@@ -810,8 +831,10 @@ function decisionBlock(i, keepText) {
   sec.append(note);
 
   const main = el("div", "d-main");
+  const confirmed = i.status === "ready" && !!i.facts_confirmed;
   main.append(
-    btn("Ready for agent", { cls: `big ready${i.status === "ready" ? " on" : ""}`, ic: "send", key: "r", click: readyKey }),
+    btn("Ready for agent", { cls: `big ready${i.status === "ready" && !confirmed ? " on" : ""}`, ic: "send", key: "r", title: "Ready for the agent. The facts in the letter are not confirmed: the agent writes [to confirm] in place of them", click: () => readyKey() }),
+    btn("Ready - facts are right", { cls: `big facts${confirmed ? " on" : ""}`, ic: "check", key: "f", title: "Ready for the agent. The phone numbers, addresses, prices, hours and links in the letter are right: the agent may use them as written", click: () => readyKey(true) }),
     btn("Won't fix", { cls: `big${i.status === "wont_fix" ? " on" : ""}`, ic: "ban", key: "w", click: () => decide("wont") }),
     btn("Duplicate of...", { cls: `big${i.status === "duplicate" ? " on" : ""}`, ic: "dup", key: "d", click: () => decide("dup") }),
   );
@@ -882,7 +905,10 @@ function decide(kind) {
   const i = detail; if (!i) return;
   const text = $("decision")?.dataset.id === String(i.id) ? $("decision").value.trim() : (i.note || "");
   const n = (note) => ({ ...(text !== (i.note || "") ? { note } : {}) });
-  if (kind === "ready") act([i.id], { status: "ready", ...n(text) }, { verb: `#${i.id} is ready for the agent`, advance: true, counts: true });
+  if (kind === "ready" || kind === "readyFacts") {
+    const facts = kind === "readyFacts";
+    act([i.id], { status: "ready", ...(facts ? { facts_confirmed: true } : {}), ...n(text) }, { verb: `#${i.id} is ready for the agent${facts ? ", facts confirmed" : ""}`, advance: true, counts: true });
+  }
   else if (kind === "wont") act([i.id], { status: "wont_fix", ...n(text) }, { verb: `#${i.id} marked won't fix`, advance: true, counts: true });
   else if (kind === "done") act([i.id], { status: "done", ...n(text) }, { verb: `#${i.id} marked done`, advance: true, counts: true });
   else if (kind === "unread") act([i.id], { status: "new" }, { verb: `#${i.id} back to unread` });
@@ -898,11 +924,11 @@ function skip() {
 
 /** `r`: with an empty decision, ask for it first (one decision per letter, never Ready without a word to the agent by accident). */
 let asked = 0;
-function readyKey() {
+function readyKey(facts = false) {
   const i = detail; if (!i) return;
   const box = $("decision");
   if (box && !box.value.trim() && !i.note && asked !== i.id) { asked = i.id; box.focus(); return; }
-  decide("ready");
+  decide(facts ? "readyFacts" : "ready");
 }
 
 /* ---------- duplicate picker ---------- */
@@ -1228,6 +1254,7 @@ document.addEventListener("keydown", (e) => {
   else if (a === "delete") { if (picked.size) deleteLetters(bulkItems().map((i) => i.id)); else if (has) deleteLetters([detail.id]); }
   else if (!has) return;
   else if (a === "ready") readyKey();
+  else if (a === "readyFacts") readyKey(true);
   else if (a === "wont") decide("wont");
   else if (a === "dup") decide("dup");
   else if (a === "done") decide("done");

@@ -25,6 +25,11 @@ After `postbox telegram connect` you can also decide letters in the chat:
 - **Reply** to a letter's message with what the agent should do.
   The letter goes to Ready with your reply as the decision.
   A closed letter is reopened, and the bot says what it was.
+- **Ready - facts are right** is a button under the bot's answer to your reply.
+  Tap it when the phone numbers, addresses, prices, hours and links in the letter are right: the agent may then use them as written.
+  Without it, the agent writes `[to confirm]` in their place.
+  The letter must still be Ready, and a second tap on **Undo: facts are right** takes it back.
+  A new reply (new words), Won't fix and Undo to Unread drop the confirmation.
 - **Won't fix** closes it. Every change has **Undo**, which puts the status back (your words stay as the decision).
 - **Next unread** (or `/next`) shows the oldest unread letter of any mailbox, so you can work through the inbox from your phone.
 - **Open in Postbox** opens the letter. Sign the phone in once with the phone button in the dashboard header (a QR code).

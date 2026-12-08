@@ -36,6 +36,9 @@ How Postbox protects your data and your testers' data, what it stores, and how l
   Agent briefs put every tester field in a code fence or a code span.
   A letter cannot forge the owner's instructions or send escape codes to a terminal.
   A line under the title of each brief tells the agent that only "Decision for the agent" comes from the owner.
+  That section also says whether the owner confirmed the facts in the letter (phone, address, price, hours, link).
+  Only the owner's Ready decision confirms them, and the agent token cannot.
+  Unconfirmed facts must not reach a live site: the agent writes `[to confirm]` in their place.
 
 ## Allowed origins
 
