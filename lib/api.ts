@@ -55,15 +55,19 @@ const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
 const fail = (status: number, error: string, headers: HeadersInit = {}) => json({ error }, status, headers);
 
 
+const segments = (pathname: string) => pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+/** The one path handle() hands to submit(); route() uses the same test to give its own errors the CORS headers. */
+const isSubmit = (pathname: string) => { const s = segments(pathname); return s.length === 1 && s[0] === "submit"; };
+
 export async function handle(req: Request, env: Env, store: Store, deps: Deps = DEFAULT_DEPS): Promise<Response> {
   const { pathname } = new URL(req.url);
-  const seg = pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+  const seg = segments(pathname);
   const m = req.method;
   const L = readLimits(env);
 
   if (seg[0] === "limits" && seg.length === 1 && m === "GET") {
     return json(
-      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES },
+      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_thumb_bytes: L.MAX_THUMB_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES },
       200,
       { "cache-control": "public, max-age=3600", "access-control-allow-origin": "*" },
     );
@@ -597,10 +601,15 @@ async function createProject(req: Request, store: Store) {
 }
 
 export async function route(req: Request, env: Env, wait: Deps["wait"] = () => {}): Promise<Response> {
+  const { pathname } = new URL(req.url);
+  // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit route carries them.
+  const submitting = isSubmit(pathname);
+  const cors = submitting ? CORS : {};
   if (!env.DB && !env.DATABASE_URL) {
-    // /api/limits needs no database, so clients can read it even before the secrets are set.
+    // /api/limits and the submit preflight need no database, so clients can use them even before the secrets are set.
     const noDb = new Proxy({} as Store, { get: () => async () => { throw new Error("no database"); } });
-    return new URL(req.url).pathname === "/api/limits" && req.method === "GET" ? handle(req, env, noDb) : fail(500, "misconfigured");
+    const open = (pathname === "/api/limits" && req.method === "GET") || (submitting && req.method === "OPTIONS");
+    return open ? handle(req, env, noDb) : fail(500, "misconfigured", cors);
   }
   try {
     // A D1 binding wins over DATABASE_URL, so a deployment moves to D1 by adding the binding.
@@ -609,6 +618,6 @@ export async function route(req: Request, env: Env, wait: Deps["wait"] = () => {
   } catch (e) {
     // Never log request bodies or keys; the message of a db error is enough.
     console.error("api error:", e instanceof Error ? e.message : "unknown");
-    return fail(500, "internal error");
+    return fail(500, "internal error", cors);
   }
 }

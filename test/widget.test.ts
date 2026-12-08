@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos } from "../public/widget/lib.js";
+import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, thumbFits, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos } from "../public/widget/lib.js";
 // Fake tokens built from parts, so secret scanners do not flag a literal token in the source.
 const FAKE_JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
 const SHORT_JWT = ["eyJhbGciOiJIUzI1NiJ9", "abc", "def"].join(".");
@@ -283,6 +283,15 @@ group("web widget helpers", () => {
     expect([slotsLeft(4, true, 0), slotsLeft(4, false, 0), slotsLeft(4, true, 3), slotsLeft(4, true, 5)]).toEqual([3, 4, 0, 0]);
     expect([sendTimeout(0), sendTimeout(1), sendTimeout(3 * 1024 * 1024), sendTimeout(100 * 1024 * 1024)]).toEqual([20_000, 30_000, 50_000, 90_000]);
     expect([resizeDims(3200, 1800), resizeDims(800, 600), resizeDims(1000, 4000, 320)]).toEqual([{ w: 1600, h: 900 }, { w: 800, h: 600 }, { w: 80, h: 320 }]);
+  });
+
+  it("sends a thumb only when it fits max_thumb_bytes of the server, 64 KB when the server does not say", () => {
+    const thumb = (size: number) => ({ size });
+    const server = readLimits({ max_thumb_bytes: 20_000 });
+    expect([thumbFits(thumb(20_000), server), thumbFits(thumb(20_001), server), thumbFits(thumb(40_000), server)]).toEqual([true, false, false]);
+    expect(readLimits({ max_thumb_bytes: 0 }).max_thumb_bytes).toBe(65_536);
+    const old = readLimits({ max_attachments: 4 }); // a server from before max_thumb_bytes
+    expect([thumbFits(thumb(65_536), old), thumbFits(thumb(65_537), old), thumbFits(null, old)]).toEqual([true, false, false]);
   });
 
   it("records page errors as short lines, newest 20, with seconds before sending", () => {

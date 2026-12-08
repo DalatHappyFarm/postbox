@@ -22,7 +22,7 @@ Set as plain `[vars]` in `wrangler.toml` (not secrets), read by the API with the
 | `RATE_PER_PROJECT_HOUR` | 200 | Submits per project per hour |
 | `MAX_NEW_LETTERS` | 1000 | Unread letters per project; a submit over it answers 429 `mailbox full` |
 
-`GET /api/limits` (public, no key, `cache-control: public, max-age=3600`) returns `{max_attachments, max_image_bytes, max_total_bytes, max_text, image_types: ["image/jpeg", "image/png"]}` so clients follow a change without a new app build.
+`GET /api/limits` (public, no key, `cache-control: public, max-age=3600`) returns `{max_attachments, max_image_bytes, max_total_bytes, max_thumb_bytes, max_text, image_types: ["image/jpeg", "image/png"]}` so clients follow a change without a new app build.
 Client values never weaken the server: the server enforces every limit itself.
 
 ## 2. Submit (multipart, new) and JSON (kept)

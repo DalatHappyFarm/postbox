@@ -155,7 +155,7 @@ The server enforces every limit itself.
 | `MAX_ATTACHMENTS` | 4 | Images per feedback, screenshot included |
 | `MAX_IMAGE_BYTES` | 5242880 | One image after client compression |
 | `MAX_TOTAL_BYTES` | 15728640 | All images of one submit together |
-| `MAX_THUMB_BYTES` | 65536 | The list thumbnail |
+| `MAX_THUMB_BYTES` | 65536 | The list thumbnail. The web widget drops a thumb above it. The React Native kit does not check it yet, so keep the default while apps use the kit |
 | `MAX_TEXT` | 4000 | Note and text length (at most 10000, the database ceiling) |
 | `RATE_PER_DEVICE_HOUR` | 20 | Submits per device and IP per hour |
 | `RATE_PER_IP_HOUR` | 100 | Submits per IP per hour, whatever device id is sent |
