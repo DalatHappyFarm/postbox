@@ -42,7 +42,7 @@ postbox project snippet my-site       # the <script> tag that puts the web widge
 postbox project origins my-site https://shop.com "https://*.shop.com" "http://localhost:*"   # only these websites may send with the key; no origins prints the list, --any clears it
 postbox telegram connect              # decide letters from Telegram: replies and buttons reach this Postbox
 postbox queue [--project slug] [--json]     # letters in Ready, highest priority then oldest
-postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; fails if the letter is not Ready (or another agent took it)
+postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; refused (exit 3) if the letter is not Ready (or another agent took it)
 postbox brief 42 43 [--json]          # markdown brief per letter: decision, agent's note, duplicates folded in, every photo downloaded to the temp dir (an image deleted after 90 days is listed as gone)
 postbox show 42 [--json]              # one brief; --json is the raw letter
 postbox list [--project slug] [--status new,ready] [--kind k] [--priority 0-3|none] [--label l] [--screen s] [--source app|web] [--q text] [--sort new|old|priority] [--json]
@@ -55,6 +55,7 @@ postbox done 42 --note "fixed in build 78"       # Done, and the note says what 
 ```
 
 `--json` shapes are documented in the [Agent guide](agent-guide.md#json-shapes-stable).
-Failures exit with code 1 and one line on stderr.
+A command ends with exit code 0, or: 1 for a failure, 2 for a usage error, 3 for a claim that is refused (the letter is not Ready, or another agent was first), so an agent skips that letter instead of treating it as an error.
+The error is one line on stderr; with `--json` it is also `{"error": "...", "code": N}` on stdout, and without `--json` stdout stays empty.
 With the agent token, a command that the agent may not run prints `403 forbidden for the agent token: this command needs the admin token`.
 `postbox add` checks on the client that every photo is a JPEG or PNG within the server limits before it uploads.

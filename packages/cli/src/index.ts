@@ -7,6 +7,8 @@ export type Deps = {
   fetch: typeof fetch;
   env: Record<string, string | undefined>;
   out: (line: string) => void;
+  /** The one-line error on stderr (default: console.error). */
+  err?: (line: string) => void;
   configPath: string;
   /** Pre-rename config (~/.config/fh/config.json), copied once to configPath when that is missing. */
   legacyConfigPath?: string;
@@ -17,6 +19,7 @@ export const realDeps = (): Deps => ({
   fetch,
   env: process.env,
   out: (l) => console.log(l),
+  err: (l) => console.error(l),
   configPath: join(homedir(), ".config", "postbox", "config.json"),
   legacyConfigPath: join(homedir(), ".config", "fh", "config.json"),
   tmp: tmpdir(),
@@ -41,7 +44,19 @@ const USAGE = `usage:
                                                       origins replace it (https://shop.com, https://*.shop.com, http://localhost:*), --any clears it
   postbox telegram connect                            let the Telegram bot decide letters from the chat (needs its secrets on the server)
   postbox device list [--json]                        the phones signed in by QR code
-  postbox device revoke <id>                          sign one phone out (needs the admin token)`;
+  postbox device revoke <id>                          sign one phone out (needs the admin token)
+
+exit codes: 0 done, 1 failure, 2 usage error, 3 claim refused (the letter is not Ready, or another agent was first); the error is one line on stderr, and with --json also {"error","code"} on stdout`;
+
+/** An error with the exit code the process ends with: 1 a failure (the default), 2 a usage error, 3 a claim that is refused. */
+export class CliError extends Error {
+  code: 1 | 2 | 3;
+  constructor(message: string, code: 1 | 2 | 3 = 1) {
+    super(message);
+    this.code = code;
+  }
+}
+const usageError = (message: string) => new CliError(message, 2);
 
 function migrateConfig(d: Deps) {
   if (!d.legacyConfigPath || existsSync(d.configPath) || !existsSync(d.legacyConfigPath)) return;
@@ -228,17 +243,25 @@ async function readPhotos(d: Deps, paths: string[]) {
   return files;
 }
 
+function parse(argv: string[]) {
+  try {
+    return parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        project: { type: "string" }, status: { type: "string" }, kind: { type: "string" },
+        json: { type: "boolean" }, note: { type: "string" }, priority: { type: "string" }, label: { type: "string" },
+        screen: { type: "string" }, source: { type: "string" }, q: { type: "string" }, sort: { type: "string" }, text: { type: "string" },
+        photo: { type: "string", multiple: true }, any: { type: "boolean" },
+      },
+    });
+  } catch (e) {
+    throw usageError(e instanceof Error ? e.message : String(e));
+  }
+}
+
 export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
-  const { values, positionals: p } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      project: { type: "string" }, status: { type: "string" }, kind: { type: "string" },
-      json: { type: "boolean" }, note: { type: "string" }, priority: { type: "string" }, label: { type: "string" },
-      screen: { type: "string" }, source: { type: "string" }, q: { type: "string" }, sort: { type: "string" }, text: { type: "string" },
-      photo: { type: "string", multiple: true }, any: { type: "boolean" },
-    },
-  });
+  const { values, positionals: p } = parse(argv);
   const [cmd, a, b] = p;
   const asJson = (v: unknown) => d.out(JSON.stringify(v, null, 2));
 
@@ -269,7 +292,8 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
         await api(d, `/api/feedback/${id}/claim`, { method: "POST" });
       } catch (e) {
         if (!(e instanceof Error && e.message.startsWith("409 "))) throw e;
-        throw new Error(`#${id} is not ready (status: ${line((await fetchItem(d, id)).status)}); only the owner sets Ready`);
+        // Exit 3: nothing changed, so a script takes the next letter instead of treating this as a failure.
+        throw new CliError(`#${id} is not ready (status: ${line((await fetchItem(d, id)).status)}); only the owner sets Ready`, 3);
       }
     }
     const briefs = await Promise.all((cmd === "brief" ? p.slice(1) : [id]).map((x) => fullBrief(d, x))).catch(async (e) => {
@@ -281,7 +305,7 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
     return d.out(briefs.map((x) => brief(x)).join("\n\n---\n\n"));
   }
   if (cmd === "add") {
-    if (!values.project || !values.text?.trim()) throw new Error('postbox add needs --project slug --text "..."');
+    if (!values.project || !values.text?.trim()) throw usageError('postbox add needs --project slug --text "..."');
     const files = await readPhotos(d, values.photo ?? []);
     const form = new FormData();
     form.set("meta", JSON.stringify({ project: values.project, text: values.text, ...(values.kind ? { kind: values.kind } : {}), ...(values.screen ? { screen: values.screen } : {}) }));
@@ -290,11 +314,11 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
     return values.json ? asJson(r) : d.out(`#${r.id} added`);
   }
   if (cmd === "status" && a && b) {
-    if (!STATUSES.includes(b)) throw new Error(`status must be one of ${STATUSES.join(", ")}`);
+    if (!STATUSES.includes(b)) throw usageError(`status must be one of ${STATUSES.join(", ")}`);
     return d.out(`#${a} -> ${(await patch(d, a, { status: b })).status}`);
   }
   if (cmd === "done" && a) {
-    if (!values.note) throw new Error('postbox done needs --note "..."');
+    if (!values.note) throw usageError('postbox done needs --note "..."');
     await patch(d, a, { status: "done", agent_note: values.note });
     return d.out(`#${a} -> done`);
   }
@@ -310,7 +334,7 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
   }
   if (cmd === "project" && a === "origins" && p[2]) {
     const want = p.slice(3);
-    if (values.any && want.length) throw new Error("give origins or --any, not both");
+    if (values.any && want.length) throw usageError("give origins or --any, not both");
     const box = values.any || want.length
       ? (await (await api(d, `/api/projects/${encodeURIComponent(p[2])}`, { method: "PATCH", body: JSON.stringify({ allowed_origins: want }) })).json()) as { allowed_origins: string[] }
       : ((await (await api(d, "/api/projects")).json()) as { slug: string; allowed_origins?: string[] }[]).find((x) => x.slug === p[2]);
@@ -337,5 +361,22 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
     const r = (await (await api(d, "/api/projects", { method: "POST", body: JSON.stringify({ slug: p[2], name: p[3] }) })).json()) as { public_key: string };
     return d.out(r.public_key);
   }
-  throw new Error(USAGE);
+  throw usageError(USAGE);
+}
+
+/**
+ * Runs a command and returns the exit code: 0, or the code of the CliError (1 a failure, 2 a usage error, 3 a claim that is refused).
+ * The error goes to stderr as one line; with --json the same message also goes to stdout as {"error", "code"}, and without it stdout stays clean.
+ */
+export async function main(argv: string[], d: Deps = realDeps()): Promise<number> {
+  try {
+    await run(argv, d);
+    return 0;
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    const code = e instanceof CliError ? e.code : 1;
+    (d.err ?? console.error)(error);
+    if (argv.includes("--json")) d.out(JSON.stringify({ error, code }));
+    return code;
+  }
 }

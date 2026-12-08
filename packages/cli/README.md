@@ -30,7 +30,7 @@ postbox project snippet my-site       # the <script> tag that puts the web widge
 postbox project origins my-site https://shop.com "https://*.shop.com" "http://localhost:*"   # only these websites may send with the key; no origins prints the list, --any clears it
 postbox telegram connect              # decide letters from Telegram: replies and buttons reach this Postbox
 postbox queue [--project slug] [--json]     # letters in Ready, highest priority then oldest
-postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; fails if the letter is not Ready (or another agent took it)
+postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; refused (exit 3) if the letter is not Ready (or another agent took it)
 postbox brief 42 43 [--json]          # markdown brief per letter: decision, agent's note, duplicates folded in, every photo downloaded to the temp dir (an image deleted after 90 days is listed as gone)
 postbox show 42 [--json]              # one brief; --json is the raw letter
 postbox list [--project slug] [--status new,ready] [--kind k] [--priority 0-3|none] [--label l] [--screen s] [--source app|web] [--q text] [--sort new|old|priority] [--json]
@@ -41,6 +41,9 @@ postbox status 42 doing               # new | ready | doing | done | wont_fix
 postbox note 42 "reproduced on iOS 19"           # the agent's note; the owner's decision is kept
 postbox done 42 --note "fixed in build 78"       # Done, and the note says what changed and how it was checked
 ```
+
+A command ends with exit code 0, or: 1 for a failure, 2 for a usage error, 3 for a claim that is refused (not Ready, or another agent was first).
+The error is one line on stderr; with `--json` it is also `{"error": "...", "code": N}` on stdout, and without `--json` stdout stays empty.
 
 The loop for a coding agent, the brief format and the `--json` shapes are in the [agent guide](https://github.com/DalatHappyFarm/postbox/blob/main/docs/agent-guide.md).
 All commands are also in the [CLI doc](https://github.com/DalatHappyFarm/postbox/blob/main/docs/cli.md).
