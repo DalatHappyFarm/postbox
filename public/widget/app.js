@@ -122,6 +122,8 @@ textarea { display: block; width: 100%; min-height: 96px; max-height: 40vh; resi
   border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 textarea::placeholder { color: var(--muted); opacity: 1; }
 textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: transparent; }
+textarea[aria-invalid="true"], textarea[aria-invalid="true"]:focus { border-color: var(--danger); }
+textarea[aria-invalid="true"]:focus { outline-color: var(--danger); }
 
 .shot { height: 150px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; }
 .shot img { display: block; width: 100%; height: 100%; object-fit: contain; transition: opacity .15s; }
@@ -186,6 +188,7 @@ textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-c
 .pickbar.faint { opacity: .2; }
 @media (prefers-reduced-motion: reduce) { .hl, .pickbar { transition: none; } }
 .err { color: var(--danger); font-size: 13px; }
+.err.note { margin-top: -6px; } /* under the note, closer than the gap between the fields */
 .primary { width: 100%; height: 44px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-size: 15px; font-weight: 600; }
 .primary:hover:not(:disabled) { opacity: .9; }
 .primary:disabled { opacity: .55; cursor: default; }
@@ -680,6 +683,14 @@ export function start(script, queue = []) {
 
   function setKind(k) { S.kind = k; for (const r of ui.kinds ?? []) r.checked = r.value === k; saveDraft(); }
   function setError(msg) { if (!ui.err) return; ui.err.textContent = msg || ""; ui.err.hidden = !msg; }
+  /** "Write a few words first." sits right under the note and describes it; the shared line above Send is for everything else. */
+  function setNoteError(msg) {
+    if (!ui.noteErr) return;
+    ui.noteErr.textContent = msg || "";
+    ui.noteErr.hidden = !msg;
+    if (msg) ui.text.setAttribute("aria-invalid", "true");
+    else ui.text.removeAttribute("aria-invalid");
+  }
 
   function render(text) {
     const head = h("div", { class: "head" }, h("h2", { id: "pb-title" }, t.title), h("button", { class: "x", type: "button", title: t.close, "aria-label": t.close, onclick: close }, icon("close")));
@@ -701,11 +712,12 @@ export function start(script, queue = []) {
   function form(text) {
     ui.kinds = KINDS.map((k) => h("input", { type: "radio", name: "kind", value: k, checked: S.kind === k, onchange: () => setKind(k) }));
     ui.text = h("textarea", {
-      id: "pb-text", rows: 4, maxLength: DEFAULT_LIMITS.max_text, placeholder: t.placeholder, value: text, autofocus: true,
-      oninput: () => { saveDraft(); setError(""); },
+      id: "pb-text", rows: 4, maxLength: DEFAULT_LIMITS.max_text, placeholder: t.placeholder, value: text, autofocus: true, "aria-describedby": "pb-text-err",
+      oninput: () => { saveDraft(); setError(""); setNoteError(""); },
       onkeydown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } },
     });
     loadLimits().then((l) => { if (ui.text) ui.text.maxLength = l.max_text; });
+    ui.noteErr = h("p", { class: "err note", id: "pb-text-err", hidden: true });
     ui.shot = h("div", { class: "shot" });
     ui.include = h("input", { type: "checkbox", checked: S.include, onchange: () => { S.include = ui.include.checked; paintShot(); paintTiles(); } });
     ui.includeRow = h("label", { class: "check" }, ui.include, t.include);
@@ -717,7 +729,7 @@ export function start(script, queue = []) {
     const c = S.ctx;
     const f = h("form", { class: "body", novalidate: true, onsubmit: (e) => { e.preventDefault(); send(); } },
       h("fieldset", { class: "kinds" }, h("legend", { class: "sr" }, t.kindLabel), KINDS.map((k, i) => h("label", {}, ui.kinds[i], h("span", {}, t.kinds[k])))),
-      h("label", { class: "sr", htmlFor: "pb-text" }, t.textLabel), ui.text,
+      h("label", { class: "sr", htmlFor: "pb-text" }, t.textLabel), ui.text, ui.noteErr,
       ui.shot, ui.includeRow, ui.marks, ui.tiles, ui.file,
       h("p", { class: "ctx" }, `${t.context}: ${[c.screen, c.device, rec?.list.length ? t.logs.replace("{n}", String(rec.list.length)) : null,
         rec?.trail.length ? t.steps.replace("{n}", String(rec.trail.length)) : null].filter(Boolean).join(" · ")}`),
@@ -1029,7 +1041,7 @@ export function start(script, queue = []) {
   async function send() {
     if (S.busy || !ui.text) return;
     const text = ui.text.value.trim();
-    if (!text) { setError(t.errors.empty); ui.text.focus(); return; }
+    if (!text) { setError(""); setNoteError(t.errors.empty); ui.text.focus(); return; }
     const run = S.run;
     setError("");
     busy(true);

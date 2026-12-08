@@ -338,3 +338,23 @@ group("panel CSS", () => {
   });
 });
 
+
+// The panel is DOM code that no test here runs, so this reads its source, like the CSS check above; the behavior was tried in a browser.
+group("empty note error", () => {
+  it("shows 'write a few words first' right under the note, which points at it and turns invalid", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const src = await readFile(new URL("../public/widget/app.js", import.meta.url), "utf8");
+    const form = src.slice(src.indexOf("function form("), src.indexOf("// ---------- mark the problem"));
+    const id = /ui\.text = h\("textarea", \{[^}]*"aria-describedby": "([\w-]+)"/.exec(form)?.[1]; // the note describes itself with the line that follows it
+    expect(id, "the textarea needs aria-describedby").toBeTruthy();
+    expect(form).toMatch(new RegExp(`ui\\.noteErr = h\\("p", \\{[^}]*id: "${id}"`));
+    expect(form).toMatch(/ui\.text, ui\.noteErr,/);
+    expect(src).toMatch(/function setNoteError\(msg\) \{[^]*?setAttribute\("aria-invalid", "true"\)[^]*?removeAttribute\("aria-invalid"\)/);
+    expect(src).toMatch(/textarea\[aria-invalid="true"\]/); // red while it shows
+    expect(form).toMatch(/oninput: \(\) => \{[^}]*setNoteError\(""\)/); // gone as soon as the visitor types
+    // An empty note goes to that line, not to the shared one above Send.
+    const send = src.slice(src.indexOf("async function send()"));
+    expect(send).toMatch(/if \(!text\) \{[^}]*setNoteError\(t\.errors\.empty\)/);
+    expect(send).not.toMatch(/setError\(t\.errors\.empty\)/);
+  });
+});
