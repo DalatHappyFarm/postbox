@@ -23,8 +23,8 @@ describe("GET /api/limits", () => {
     const res = await t.call("/api/limits");
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
-    expect(await res.json()).toEqual({ max_attachments: 4, max_image_bytes: 5242880, max_total_bytes: 15728640, max_text: 4000, image_types: ["image/jpeg", "image/png"] });
-    const changed = await t.call("/api/limits", {}, { ...t.env, MAX_ATTACHMENTS: "2", MAX_TEXT: "100" });
-    expect(await changed.json()).toMatchObject({ max_attachments: 2, max_text: 100 });
+    expect(await res.json()).toEqual({ max_attachments: 4, max_image_bytes: 5242880, max_total_bytes: 15728640, max_thumb_bytes: 65536, max_text: 4000, image_types: ["image/jpeg", "image/png"] });
+    const changed = await t.call("/api/limits", {}, { ...t.env, MAX_ATTACHMENTS: "2", MAX_THUMB_BYTES: "20000", MAX_TEXT: "100" });
+    expect(await changed.json()).toMatchObject({ max_attachments: 2, max_thumb_bytes: 20000, max_text: 100 });
   });
 });

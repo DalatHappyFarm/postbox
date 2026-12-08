@@ -65,6 +65,7 @@ The widget sends:
 
 - the note and the kind,
 - the screenshot (unless the tester unticks it) and images (at most `MAX_ATTACHMENTS` together; the screenshot counts as one),
+- a small thumbnail of the first image for the list (left out when it is over `MAX_THUMB_BYTES`; the dashboard then shows the image itself),
 - the page address, the screen,
 - the browser and viewport (`device`), the OS, the language,
 - the build and a random per-browser id.

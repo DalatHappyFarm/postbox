@@ -9,8 +9,8 @@ The dashboard words for them are in the [glossary](glossary.md).
 
 ## Public routes
 
-- `GET /api/limits`: the active limits for clients, cached for an hour.
-- `POST /api/submit` (CORS open; used by the kit and the web widget): header `X-Project-Key`, optional `X-Device-Id` (the per-device rate limit is per ip without it).
+- `GET /api/limits`: the active size limits for clients, cached for an hour: `max_attachments`, `max_image_bytes`, `max_total_bytes`, `max_thumb_bytes`, `max_text` and `image_types`.
+- `POST /api/submit` (CORS open on every answer, errors included, so a web page can read the reason; used by the kit and the web widget): header `X-Project-Key`, optional `X-Device-Id` (the per-device rate limit is per ip without it).
   When the mailbox has allowed origins, a request whose `Origin` is not on the list gets 403 `origin not allowed`, before the rate limit; a request without `Origin` (an app) is accepted.
   Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
   JSON (kit 0.1.0, still accepted): the same fields plus `screenshot` as base64, stored as attachment 0.

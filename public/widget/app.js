@@ -3,12 +3,11 @@
 // so it works under a strict CSP (no inline styles, no innerHTML) and the page's CSS cannot reach it.
 import {
   STRINGS, DEFAULT_LIMITS, MAX_EDGE, JPEG_QUALITY, THUMB_EDGE, THUMB_QUALITY,
-  pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims,
+  pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims, thumbFits,
   errText, pushLog, logsForSend, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
 } from "./lib.js";
 
 const KINDS = ["bug", "idea", "other"];
-const MAX_THUMB_BYTES = 64 * 1024;
 const CAPTURE_TIMEOUT_MS = 15_000;
 const SHIFT = "data-postbox-shift";
 const RED = "#e5484d";
@@ -1068,7 +1067,7 @@ export function start(script, queue = []) {
       S.pics.items.forEach((i, n) => body.append("photo", i.blob, `photo-${n + 1}.jpg`));
       if (blobs.length) {
         const th = await toJpeg(blobs[0], THUMB_EDGE, THUMB_QUALITY).catch(() => null);
-        if (th && th.size <= MAX_THUMB_BYTES) body.append("thumb", th, "thumb.jpg");
+        if (thumbFits(th, l)) body.append("thumb", th, "thumb.jpg");
       }
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), sendTimeout(bytes));

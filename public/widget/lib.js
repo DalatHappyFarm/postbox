@@ -4,7 +4,7 @@ export const MAX_EDGE = 1600;
 export const JPEG_QUALITY = 0.7;
 export const THUMB_EDGE = 320;
 export const THUMB_QUALITY = 0.6;
-export const DEFAULT_LIMITS = { max_attachments: 4, max_image_bytes: 5 * 1024 * 1024, max_total_bytes: 15 * 1024 * 1024, max_text: 4000 };
+export const DEFAULT_LIMITS = { max_attachments: 4, max_image_bytes: 5 * 1024 * 1024, max_total_bytes: 15 * 1024 * 1024, max_thumb_bytes: 64 * 1024, max_text: 4000 };
 const FIELD_MAX = { screen: 200, app_version: 200, build: 200, device: 200, os: 200, locale: 200, url: 2000, device_id: 200 };
 
 /** Long edge capped at max, never upscaled. */
@@ -64,6 +64,9 @@ export function readLimits(j) {
   const o = j && typeof j === "object" ? j : {};
   return Object.fromEntries(Object.entries(DEFAULT_LIMITS).map(([k, d]) => [k, posInt(o[k], d)]));
 }
+
+/** The list thumb is optional: it goes with the letter only when it fits the server's `max_thumb_bytes` (more gets a 413 for the whole letter). */
+export const thumbFits = (thumb, limits) => !!thumb && thumb.size <= limits.max_thumb_bytes;
 
 // ---- when the floating button shows ----
 
