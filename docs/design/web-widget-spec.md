@@ -71,6 +71,7 @@ Allowed origins shipped first (2026-11-12, migration `0005_allowed_origins.sql`)
 - `url`: no user name or password, no fragment unless it is a `#/` route, no `feedback` switch, and values of query parameters whose names look secret replaced by `redacted`; at most 2000 characters.
 - `device`: browser and version (Edge, Opera, Samsung Internet, Coc Coc, Chrome, Firefox, Safari; in-app browsers of Zalo, Facebook, Instagram and LINE are named), viewport and pixel ratio, for example `Chrome 130 (Zalo in-app) · 360x780 @3x`; `os` from the user agent (Windows and macOS versions are frozen there, so only the name).
 - `device_id`: 16 random bytes in localStorage (`crypto.getRandomValues`, which works on plain http, for example a site opened by LAN IP); storage that throws falls back to memory.
+- The consent text names every item of this list, the marks and the page's errors and steps (section 5b) too, in both languages; a test fails when a field of `meta` has no word in it. The consent key moved to `v4`, so testers are asked once more.
 
 ## 5b. The page around the note (slice 2)
 

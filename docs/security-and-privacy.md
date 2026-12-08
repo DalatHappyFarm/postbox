@@ -69,7 +69,9 @@ From the web widget in tester mode it also stores:
 
 Error messages are written by the site's own code, so keep personal data out of them.
 
-The kit and the web widget ask the tester for consent once and send nothing until they tap Send.
+The kit and the web widget ask the tester for consent once.
+When the panel opens, each reads `GET /api/limits`: no note, image, id or page path goes with it, only what every request shows (the IP address, the browser headers, the origin of the page).
+The letter, the images and the id are sent only when the tester taps Send.
 
 Postbox deletes the images of a letter from R2 90 days after the letter came in, whatever its status.
 The letter stays, and a brief shows the image as gone.

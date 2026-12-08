@@ -122,6 +122,7 @@ The widget itself never appears in the screenshot.
 ## The panel
 
 The panel asks for consent once per browser, keeps an unsent note as a draft, and keeps it when a send fails.
+The consent text names everything in [What is sent](#what-is-sent), so a tester agrees to the whole letter.
 After a send it shows the letter number (`Letter #254`), so a tester can mention it to you.
 
 ## Content Security Policy

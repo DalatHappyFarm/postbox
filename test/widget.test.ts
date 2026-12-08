@@ -163,6 +163,34 @@ group("web widget helpers", () => {
     for (const lang of LANGS) for (const k of ["offline", "rate", "setup", "tooLarge", "textLong", "badImage", "empty", "server"]) expect(STRINGS[lang].errors[k as keyof typeof STRINGS.en.errors], `${lang}.${k}`).toBeTruthy();
   });
 
+  // The consent text understated what the panel sends: the page address, the system, the language, the device id and the marks had no word in it.
+  it("the consent text names everything that is sent, in every language", () => {
+    const sample = buildMeta({ kind: "bug", text: "t", screen: "/a", url: "https://example.com/a", device: "Chrome 130", os: "macOS", locale: "en-US", build: "7", app_version: "1.2", device_id: "a".repeat(32) });
+    // Each field of meta that is about the visitor, then what the panel adds to the letter; its words in each language.
+    const words: Record<string, Record<string, RegExp[]>> = {
+      text: { en: [/note/i], vi: [/ghi chú/i] },
+      screen: { en: [/address/], vi: [/địa chỉ/] },
+      url: { en: [/address/], vi: [/địa chỉ/] },
+      device: { en: [/browser/, /screen size/], vi: [/trình duyệt/, /kích thước màn hình/] },
+      os: { en: [/system/], vi: [/hệ điều hành/] },
+      locale: { en: [/language/], vi: [/ngôn ngữ/] },
+      device_id: { en: [/random device id kept in this browser/], vi: [/mã thiết bị ngẫu nhiên lưu trong trình duyệt này/] },
+      screenshot: { en: [/screenshot/], vi: [/ảnh chụp/] },
+      images: { en: [/images/], vi: [/ảnh bạn thêm/] },
+      marks: { en: [/parts of the page you mark/], vi: [/các phần của trang bạn đánh dấu/] },
+      logs: { en: [/errors/], vi: [/lỗi/] },
+      trail: { en: [/clicks/], vi: [/thao tác/] },
+    };
+    const notAboutTheVisitor = ["kind", "platform", "build", "app_version"]; // the visitor picks the kind, the site's owner sets the build and version, the platform is always web
+    for (const field of Object.keys(sample)) if (!notAboutTheVisitor.includes(field)) expect(words, `new meta field "${field}": name it in the consent text, then here`).toHaveProperty(field);
+    for (const lang of LANGS) {
+      for (const [what, byLang] of Object.entries(words)) {
+        expect(byLang, `${what}: words for ${lang}`).toHaveProperty(lang);
+        for (const w of byLang[lang]) expect(STRINGS[lang].consent, `${lang}: ${what}`).toMatch(w);
+      }
+    }
+  });
+
   it("keeps every language complete and picks the first one it speaks from data-lang, the page or the browser", () => {
     const keys = (o: object): string[] => Object.entries(o).flatMap(([k, v]) => (v && typeof v === "object" ? keys(v).map((x) => `${k}.${x}`) : [k]));
     for (const lang of LANGS) {
