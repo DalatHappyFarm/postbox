@@ -419,6 +419,7 @@ async function patch(id: number, req: Request, store: Store, L: Limits, role: Ro
   let found: boolean;
   try {
     found = await store.patch(id, {
+      actor: agent ? "agent" : "owner",
       status: typeof dup === "number" ? "duplicate" : b.status ?? null,
       ...(has("note") && { note: clean(b.note) }), ...(has("agent_note") && { agent_note: clean(b.agent_note) }), ...(has("priority") && { priority: b.priority }),
       ...(labels && { labels }), ...(has("duplicate_of") && { dup }), ...(agent && { from: "doing" }),

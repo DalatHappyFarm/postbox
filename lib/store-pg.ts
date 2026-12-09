@@ -113,7 +113,9 @@ export function pgStore(raw: Sql): Store {
       const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail,
         coalesce(f.marks, case when f.element is not null then jsonb_build_array(f.element || '{"type": "element"}') end) as marks,
         coalesce((select json_agg(json_build_object('position', a.position, 'kind', a.kind, 'bytes', a.bytes, 'content_type', a.content_type) order by a.position) from attachments a where a.feedback_id = f.id), '[]'::json) as attachments,
-        coalesce((select json_agg(json_build_object('id', d.id::int, 'text', left(split_part(d.text, E'\n', 1), 200), 'attachment_count', d.attachment_count::int) order by d.id) from feedback d where d.duplicate_of = f.id), '[]'::json) as duplicates
+        coalesce((select json_agg(json_build_object('id', d.id::int, 'text', left(split_part(d.text, E'\n', 1), 200), 'attachment_count', d.attachment_count::int) order by d.id) from feedback d where d.duplicate_of = f.id), '[]'::json) as duplicates,
+        coalesce((select json_agg(json_build_object('id', e.id::int, 'at', to_char(e.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'actor', e.actor, 'status', e.status, 'note', e.note, 'agent_note', e.agent_note, 'facts', e.facts) order by e.id)
+          from (select * from feedback_events where feedback_id = f.id order by id desc limit 200) e), '[]'::json) as events
         from feedback f join projects p on p.id = f.project_id where f.id = ${id}`;
       return row ?? null;
     },
@@ -141,12 +143,14 @@ export function pgStore(raw: Sql): Store {
         -- leaving the duplicate status, or clearing the pointer, drops the pointer
         duplicate_of = case when ${typeof dup === "number"}::boolean then ${typeof dup === "number" ? dup : null}::bigint
                             when ${dup === null || (status !== null && status !== "duplicate")}::boolean then null else duplicate_of end,
+        -- the trigger of migration 0017 adds the event for this actor when the status or a note changed, and clears the column
+        event_actor = ${p.actor}::text,
         updated_at = now()
       where id = ${id} and (${p.from ?? null}::text is null or status = ${p.from ?? null}::text) returning id`;
       return rows.length > 0;
     },
     async claim(id) {
-      const rows = await sql`update feedback set status = 'doing', updated_at = now() where id = ${id} and status = 'ready' returning id`;
+      const rows = await sql`update feedback set status = 'doing', event_actor = 'agent', updated_at = now() where id = ${id} and status = 'ready' returning id`;
       if (rows.length) return { claimed: true, status: "doing" };
       const [cur] = await sql`select status from feedback where id = ${id}`;
       return { claimed: false, status: cur?.status ?? null };
@@ -162,6 +166,7 @@ export function pgStore(raw: Sql): Store {
                            where l <> all (array(select jsonb_array_elements_text(${JSON.stringify(p.remove)}::jsonb))) order by l),
             duplicate_of = case when ${p.status ?? null}::text is not null then null else f.duplicate_of end,
             facts_confirmed = case when ${p.status !== undefined && p.status !== "doing"}::boolean then false else f.facts_confirmed end,
+            event_actor = 'owner',
             updated_at = now()
           where f.id in (select id from want) and (select count(*) from feedback where id in (select id from want)) = ${ids.length}
           returning 1)
@@ -249,6 +254,7 @@ export function pgStore(raw: Sql): Store {
           note = case when ${note !== undefined}::boolean then ${note ?? null}::text else f.note end,
           duplicate_of = case when ${status}::text <> 'duplicate' then null else f.duplicate_of end,
           facts_confirmed = case when ${note !== undefined || (status !== "ready" && status !== "doing")}::boolean then false else f.facts_confirmed end,
+          event_actor = 'owner',
           updated_at = now()
         from old where f.id = old.id returning old.status as prev`;
       return rows[0]?.prev ?? null;

@@ -22,7 +22,8 @@ describe("Store output", () => {
     expect(near(item.created_at) && near(item.updated_at)).toBe(true);
 
     const one = (await (await t.admin(`/api/feedback/${id}`)).json()) as any;
-    expect(Object.keys(one)).toEqual([...Object.keys(item), "logs", "trail", "marks", "attachments", "duplicates"]);
+    expect(Object.keys(one)).toEqual([...Object.keys(item), "logs", "trail", "marks", "attachments", "duplicates", "events"]);
+    expect(one.events).toEqual([]);
     expect(one.attachments).toEqual([{ position: 0, kind: "photo", bytes: png().length, content_type: "image/png" }]);
     expect(one.marks).toEqual(marks);
     expect(one.logs).toEqual([{ kind: "error", message: "boom", seconds_before: 2 }]);
