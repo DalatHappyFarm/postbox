@@ -104,7 +104,7 @@ export async function telegramUpdate(req: Request, env: TgEnv, store: Store, max
     if (fm && STATUSES.includes(fm[3])) {
       const id = Number(fm[1]), on = fm[2] === "1";
       // Only a letter that is still Ready carries the flag; the status and the owner's words stay as they are.
-      if (!(await store.patch(id, { status: null, facts: on, from: "ready" }))) { await answer(`#${id} is not Ready any more, so nothing changed.`); return ok(); }
+      if (!(await store.patch(id, { actor: "owner", status: null, facts: on, from: "ready" }))) { await answer(`#${id} is not Ready any more, so nothing changed.`); return ok(); }
       const line = on ? `✓ #${id}: the facts in the letter are right` : `↩ Undone: the facts in #${id} are not confirmed again`;
       await answer(line);
       await tg(env, "editMessageText", {
