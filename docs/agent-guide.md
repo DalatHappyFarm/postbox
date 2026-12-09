@@ -34,6 +34,7 @@ The rules below are then only text, and a prompt-injected agent can break them.
 2. `postbox claim <id>` sets the letter to In progress and prints its brief.
    The server does this in one step and refuses a letter that is not Ready, so two agents cannot take the same letter, even at the same moment.
    If the brief cannot be built (a network error, say), the claim hands the letter back to Ready.
+   A refused claim exits with code 3 (see Exit codes below), so a script can tell "take the next letter" from a real failure.
 3. Read the brief.
    The section **Decision for the agent** comes first, right after the header list.
    It is what the owner wants done and how to tell it is done; it wins over your own reading of the letter text.
@@ -96,10 +97,23 @@ postbox note <id> "..."
 ```
 
 Configuration: `POSTBOX_URL` and `POSTBOX_TOKEN` (the agent token), or `postbox login <url> <token>`.
-Failures exit with code 1 and one line on stderr (`404 not found`, `#42 is not ready (status: new); only the owner sets Ready`, `403 forbidden for the agent token: this command needs the admin token`).
 `postbox add`, `project`, `telegram` and `device` need the admin token.
 
 `postbox add` checks client-side that every photo is a JPEG or PNG within the server limits (`GET /api/limits`) before uploading.
+
+## Exit codes
+
+A command ends with an exit code, and a failure also prints one line on stderr:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | A failure: the server said no (`404 not found`, `401 unauthorized`, `403 forbidden for the agent token: this command needs the admin token`), the CLI is not configured, a photo that is not accepted. |
+| 2 | A usage error: an unknown command or option, a missing argument or required flag, a status that is not allowed. The line is the usage text, or the one problem. |
+| 3 | A claim that is refused: `#42 is not ready (status: doing); only the owner sets Ready` (the letter is not Ready, or another agent was first). Nothing changed: take the next letter, do not retry this one. |
+
+With `--json` the same message is also printed on stdout as one object, `{"error": "#42 is not ready (status: doing); only the owner sets Ready", "code": 3}`, and the line on stderr stays.
+Without `--json` stdout stays empty on a failure.
 
 ## The brief
 
@@ -237,5 +251,7 @@ All three are `null` otherwise.
 `photos` are absolute paths of the downloaded images in display order; `missing_photos` are the attachment positions whose image is gone (deleted after 90 days); each duplicate carries all the letter fields (shown shortened above), its own `photos` and no nested `duplicates`.
 
 **Add** (`add --json`): `{"id": 7}`.
+
+**Error** (any command with `--json`, on stdout, next to the line on stderr): `{"error": "#42 is not ready (status: doing); only the owner sets Ready", "code": 3}`, where `code` is the exit code above.
 
 `status`, `done`, `note`, `project add`, `project snippet` and `login` print one short line and have no JSON form.

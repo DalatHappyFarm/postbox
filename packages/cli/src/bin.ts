@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-import { run } from "./index.js";
+import { main } from "./index.js";
 
-run(process.argv.slice(2)).catch((e) => {
-  console.error(e instanceof Error ? e.message : String(e));
-  process.exit(1);
-});
+process.exitCode = await main(process.argv.slice(2)); // not process.exit(): stdout is flushed first
