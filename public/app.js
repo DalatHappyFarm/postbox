@@ -1,7 +1,8 @@
 import { describe as describeUa } from "./widget/lib.js";
-import { cleanToken, STATUS_LABEL, STATUS_VIEWS, KINDS, KIND_LABEL, PLATFORMS, PRIORITIES, priorityLabel, SORTS, TOKEN_KEY, migrateToken, firstLine, shortcutAction,
-  decodeHash, encodeHash, stateQuery, listQuery, viewStatus, viewCount, inView, DEFAULT_STATE, nextAfter, stepId, progress, undoStack, undoGroups, groupByScreen, knownLabels,
-  normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, wideShot, contextRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet } from "/lib.js";
+import { cleanToken, STATUS_LABEL, KINDS, KIND_LABEL, PLATFORMS, PRIORITIES, priorityLabel, SORTS, TOKEN_KEY, migrateToken, firstLine, shortcutAction,
+  decodeHash, encodeHash, stateQuery, listQuery, viewCount, inView, DEFAULT_STATE, nextAfter, stepId, progress, undoStack, undoGroups, groupByScreen, knownLabels,
+  normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, contextRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet,
+  COUNTERS, VIEW_WORD, rowTime, fmtTime, fullTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines } from "/lib.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -33,6 +34,7 @@ const btn = (label, { cls = "", ic = "", key = "", title = "", click } = {}) => 
   return b;
 };
 const mobile = () => matchMedia("(max-width:699px)").matches;
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const typing = (t) => t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !(t.type === "checkbox"));
 
 let token = store.get();
@@ -133,7 +135,7 @@ function applyHash() {
   const letter = n.letter !== S.letter, tr = n.triage !== S.triage, group = n.group !== S.group;
   S = n;
   if (tr) setMode();
-  if (refilter) { $("q").value = S.q; loadList(); renderRail(); } else if (group) { renderList(); }
+  if (refilter) { $("q").value = S.q; loadList(); renderFilters(); } else if (group) { renderList(); }
   if (letter || tr || refilter) showLetter();
   syncChrome();
 }
@@ -142,65 +144,122 @@ function setFilter(patch) {
   const was = S.letter;
   S = { ...S, ...patch, letter: 0 };
   picked.clear(); lastPicked = null;
-  commit(); syncChrome(); renderRail(); loadList();
+  commit(); syncChrome(); renderFilters(); loadList();
   if (was) showLetter();
-  closeRail();
 }
 
-/* ---------- rail: mailboxes and facets ---------- */
+/* ---------- menus: one popup at a time, for the filter chips, the thread header and the composer ---------- */
 
-function renderRail() {
-  const rail = $("rail");
-  const frag = [];
-  const section = (title, rows, hint) => {
-    const s = el("section", "facet");
-    const h = el("h2", "", title);
-    if (hint) h.title = hint;
-    const ul = el("ul");
-    ul.append(...rows);
-    s.append(h, ul);
-    frag.push(s);
-  };
-  const row = (label, n, on, click, extra) => {
-    const b = el("button");
-    b.type = "button"; b.setAttribute("aria-pressed", String(on));
-    b.append(el("span", "nm", label));
-    if (extra) b.append(extra);
-    if (n != null) b.append(el("span", n ? "count" : "count zero", String(n)));
-    b.addEventListener("click", click);
-    const li = el("li"); li.append(b);
-    return li;
-  };
-  const unreadBy = (p) => p.counts?.new || 0;
-  const unreadAll = projects.reduce((n, p) => n + unreadBy(p), 0);
-  section("Mailboxes", [
-    row("All mail", knownProjects ? unreadAll : null, !S.project, () => setFilter({ project: "" })),
-    ...projects.map((p) => row(p.name, unreadBy(p), S.project === p.slug, () => setFilter({ project: p.slug }))),
-  ], "Unread letters per mailbox");
-  section("Status", STATUS_VIEWS.map((v) => row(v.label, knownCounts ? viewCount(v.key, counts.status) : null, S.status === v.key, () => setFilter({ status: v.key }))));
-  section("Priority", [
-    ...PRIORITIES.map((p) => row(p.label, null, S.priority === String(p.n), () => setFilter({ priority: S.priority === String(p.n) ? "" : String(p.n) }))),
-    row("Not set", null, S.priority === "none", () => setFilter({ priority: S.priority === "none" ? "" : "none" })),
-  ]);
-  if (counts.screen.length || S.screen) {
-    const shown = counts.screen.some((c) => c.screen === S.screen) || !S.screen ? counts.screen : [{ screen: S.screen, n: 0 }, ...counts.screen];
-    section("Screen", shown.map((c) => row(c.screen, c.n, S.screen === c.screen, () => setFilter({ screen: S.screen === c.screen ? "" : c.screen }))), "Letters per screen, all statuses");
+let menu = null; // {node, anchor}
+const menuOutside = (e) => { if (menu && !menu.node.contains(e.target) && !menu.anchor.contains(e.target)) closeMenu(); };
+function closeMenu(focus = false) {
+  if (!menu) return;
+  const { node, anchor } = menu;
+  menu = null;
+  node.remove(); anchor.setAttribute("aria-expanded", "false");
+  document.removeEventListener("pointerdown", menuOutside, true);
+  if (focus && anchor.isConnected) anchor.focus();
+}
+/** Entries: {h} a heading, {sep}, or {label, on?, n?, badge?, key?, danger?, click}; `on` (true or false) makes it a checked item. */
+function openMenu(anchor, entries) {
+  const toggle = menu?.anchor === anchor;
+  closeMenu();
+  if (toggle) return;
+  const node = el("div", "menu"); node.setAttribute("role", "menu");
+  for (const e of entries) {
+    if (e.sep) { node.append(el("hr")); continue; }
+    if (e.h) { node.append(el("div", "mh", e.h)); continue; }
+    const b = el("button", `mi${e.danger ? " del" : ""}`); b.type = "button";
+    b.setAttribute("role", e.on == null ? "menuitem" : "menuitemradio");
+    if (e.on != null) b.setAttribute("aria-checked", String(!!e.on));
+    const ck = el("span", "ck"); if (e.on) ck.append(icon("check"));
+    b.append(ck, el("span", "nm", e.label));
+    if (e.n != null) b.append(el("span", e.badge && e.n ? "bdg" : "count", String(e.n)));
+    if (e.key) b.append(el("kbd", "", e.key));
+    b.addEventListener("click", () => { closeMenu(); e.click(); });
+    node.append(b);
   }
-  const labels = [...new Set([...(S.label ? [S.label] : []), ...knownLabels(items)])];
-  if (labels.length) section("Label", labels.map((l) => row(l, null, S.label === l, () => setFilter({ label: S.label === l ? "" : l }))), "Labels found in the loaded letters");
-  section("Source", [["app", "From testers"], ["web", "Added by hand"]].map(([k, t]) => row(t, null, S.source === k, () => setFilter({ source: S.source === k ? "" : k }))));
-  section("Kind", KINDS.map((k) => row(KIND_LABEL[k], null, S.kind === k, () => setFilter({ kind: S.kind === k ? "" : k }))));
-  rail.replaceChildren(...frag);
-  document.title = unreadAll ? `(${unreadAll}) Postbox` : "Postbox";
+  node.addEventListener("keydown", (e) => {
+    const list = [...node.querySelectorAll(".mi")], at = list.indexOf(document.activeElement);
+    const go = { ArrowDown: (at + 1) % list.length, ArrowUp: (at - 1 + list.length) % list.length, Home: 0, End: list.length - 1 }[e.key];
+    if (go != null) list[go]?.focus();
+    else if (e.key === "Escape") closeMenu(true);
+    else if (e.key === "Tab") { closeMenu(); return; }
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
+  document.body.append(node);
+  const r = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
+  const left = anchor.dataset.align === "right" ? r.right - w : r.left;
+  const room = innerHeight - r.bottom - 12, above = r.top - 12;
+  const up = h > room && above > room;
+  node.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
+  node.style.maxHeight = `${Math.min(420, up ? above : room)}px`;
+  node.style.top = up ? `${Math.max(8, r.top - 4 - Math.min(h, above))}px` : `${r.bottom + 4}px`;
+  anchor.setAttribute("aria-expanded", "true");
+  menu = { node, anchor };
+  document.addEventListener("pointerdown", menuOutside, true);
+  (node.querySelector('[aria-checked="true"]') || node.querySelector(".mi"))?.focus();
+}
+/** A button that opens a menu; `entries` is a function so the menu always shows the current state. */
+function menuButton(b, entries) {
+  b.type = "button"; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+  b.addEventListener("click", () => openMenu(b, entries()));
+  return b;
 }
 
-const openRail = () => { document.body.classList.add("rail-open"); $("rail-back").hidden = false; $("filters-btn").setAttribute("aria-expanded", "true"); $("rail").querySelector("button")?.focus(); };
-function closeRail() { document.body.classList.remove("rail-open"); $("rail-back").hidden = true; $("filters-btn").setAttribute("aria-expanded", "false"); }
+/* ---------- list filters: status counters and chips ---------- */
+
+const unreadBy = (p) => p.counts?.new || 0;
+const unreadAll = () => projects.reduce((n, p) => n + unreadBy(p), 0);
+
+function renderFilters() {
+  $("counters").replaceChildren(...COUNTERS.map((c) => {
+    const b = el("button"); b.type = "button"; b.setAttribute("aria-pressed", String(S.status === c.key));
+    b.append(el("b", "", knownCounts ? String(viewCount(c.key, counts.status)) : "-"), document.createTextNode(c.label));
+    b.addEventListener("click", () => setFilter({ status: c.key }));
+    return b;
+  }));
+  const chip = (text, on, entries, ic) => {
+    const b = el("button", `fchip${on ? " on" : ""}`);
+    if (ic) b.append(icon(ic));
+    b.append(el("span", "t", text));
+    if (!ic) b.append(icon("down"));
+    return menuButton(b, entries);
+  };
+  const pick = (key, value) => () => setFilter({ [key]: S[key] === value ? DEFAULT_STATE[key] : value });
+  const anyOf = (key, label) => ({ label, on: !S[key], click: () => setFilter({ [key]: "" }) });
+  const other = [["wont_fix", STATUS_LABEL.wont_fix], ["duplicate", STATUS_LABEL.duplicate], ["all", "All"]];
+  const more = [...(other.find(([k]) => k === S.status) ? [other.find(([k]) => k === S.status)[1]] : []), ...(S.screen ? [S.screen] : []), ...(S.label ? [S.label] : []), ...(S.source ? [S.source === "web" ? "Added by hand" : "From testers"] : [])];
+  const shownScreens = counts.screen.some((c) => c.screen === S.screen) || !S.screen ? counts.screen : [{ screen: S.screen, n: 0 }, ...counts.screen];
+  const labels = [...new Set([...(S.label ? [S.label] : []), ...knownLabels(items)])];
+  $("chips").replaceChildren(
+    chip(S.project ? boxName(S.project) : "All mailboxes", !!S.project, () => [
+      { label: "All mailboxes", on: !S.project, n: knownProjects ? unreadAll() : null, badge: true, click: () => setFilter({ project: "" }) },
+      ...projects.map((p) => ({ label: p.name, on: S.project === p.slug, n: unreadBy(p), badge: true, click: () => setFilter({ project: p.slug }) })),
+    ]),
+    chip(S.priority ? (S.priority === "none" ? "Not set" : priorityLabel(Number(S.priority))) : "Priority", !!S.priority, () => [
+      anyOf("priority", "Any priority"),
+      ...PRIORITIES.map((p) => ({ label: p.label, on: S.priority === String(p.n), click: pick("priority", String(p.n)) })),
+      { label: "Not set", on: S.priority === "none", click: pick("priority", "none") },
+    ]),
+    chip(S.kind ? KIND_LABEL[S.kind] : "Kind", !!S.kind, () => [anyOf("kind", "Any kind"), ...KINDS.map((k) => ({ label: KIND_LABEL[k], on: S.kind === k, click: pick("kind", k) }))]),
+    chip(more.length > 1 ? `${more.length} filters` : more[0] || "More", !!more.length, () => [
+      { h: "Status" },
+      ...other.map(([k, label]) => ({ label, on: S.status === k, n: knownCounts ? viewCount(k, counts.status) : null, click: () => setFilter({ status: S.status === k ? "open" : k }) })),
+      ...(shownScreens.length ? [{ h: "Screen" }, ...shownScreens.map((c) => ({ label: c.screen, on: S.screen === c.screen, n: c.n, click: pick("screen", c.screen) }))] : []),
+      ...(labels.length ? [{ h: "Label" }, ...labels.map((l) => ({ label: l, on: S.label === l, click: pick("label", l) }))] : []),
+      { h: "Source" },
+      ...[["app", "From testers"], ["web", "Added by hand"]].map(([k, label]) => ({ label, on: S.source === k, click: pick("source", k) })),
+    ], "filter"),
+  );
+  document.title = unreadAll() ? `(${unreadAll()}) Postbox` : "Postbox";
+}
 
 async function loadProjects() {
   projects = await getJson("/api/projects");
   knownProjects = true;
-  renderRail();
+  renderFilters();
 }
 
 /* ---------- list ---------- */
@@ -215,7 +274,7 @@ function setMsg(title, body, retry, action) {
 }
 
 function skeletons() {
-  $("list").replaceChildren(...Array.from({ length: 7 }, () => { const s = el("li", "skel"); s.setAttribute("aria-hidden", "true"); const d = el("div"); d.append(el("b"), el("b"), el("b")); s.append(el("i"), d); return s; }));
+  $("list").replaceChildren(...Array.from({ length: 9 }, () => { const s = el("li", "skel"); s.setAttribute("aria-hidden", "true"); const d = el("div"); d.append(el("b"), el("b"), el("b")); s.append(el("i"), d); return s; }));
 }
 
 async function loadList(more = false) {
@@ -229,7 +288,7 @@ async function loadList(more = false) {
     if (r.counts) { counts = { status: r.counts.status || {}, screen: r.counts.screen || [] }; knownCounts = true; }
     items = more ? appendItems(items, r.items) : r.items;
     $("more").hidden = !cursor;
-    renderList(); renderRail();
+    renderList(); renderFilters();
     if (!more) { const t = tri.pending; tri.pending = false; if (t) startTriage(true); }
   } catch (e) {
     if (e instanceof AuthError || seq !== loadSeq) return;
@@ -246,7 +305,7 @@ function refreshCounts() {
     try {
       const [r, p] = await Promise.all([getJson(`/api/feedback?${stateQuery(S, { limit: 1 })}`), getJson("/api/projects")]);
       if (r.counts) counts = { status: r.counts.status || {}, screen: r.counts.screen || [] };
-      projects = p; knownProjects = knownCounts = true; renderRail(); renderSummary();
+      projects = p; knownProjects = knownCounts = true; renderFilters(); renderSummary();
     } catch {}
   }, 250);
 }
@@ -271,25 +330,17 @@ function chipFor(k, label, clear) {
   b.addEventListener("click", clear);
   return b;
 }
+/** Filters without a chip of their own (a build, from the URL) stay removable here. */
 function renderActive() {
-  const box = $("active"), chips = [];
-  const add = (k, label) => chips.push(chipFor(k, label, () => setFilter({ [k]: DEFAULT_STATE[k] })));
-  if (S.project) add("project", boxName(S.project));
-  if (S.status !== "open") add("status", STATUS_VIEWS.find((v) => v.key === S.status).label);
-  if (S.priority) add("priority", S.priority === "none" ? "No priority" : priorityLabel(Number(S.priority)));
-  if (S.screen) add("screen", S.screen);
-  if (S.label) add("label", `#${S.label}`);
-  if (S.source) add("source", S.source === "web" ? "By hand" : "From testers");
-  if (S.kind) add("kind", KIND_LABEL[S.kind]);
-  if (S.build) add("build", `Build ${S.build}`);
-  box.hidden = !chips.length;
-  box.replaceChildren(...chips);
+  const box = $("active");
+  box.hidden = !S.build;
+  box.replaceChildren(...(S.build ? [chipFor("build", `Build ${S.build}`, () => setFilter({ build: "" }))] : []));
 }
 
 function renderSummary() {
-  const total = viewCount(S.status, counts.status);
+  const total = viewCount(S.status, counts.status), word = VIEW_WORD[S.status] ?? "";
   const plain = !S.screen && !S.label && !S.source && !S.priority && !S.build && !S.q;
-  $("sum").textContent = !items.length ? "" : plain && total > items.length ? `${items.length} of ${total}` : `${items.length}${cursor ? "+" : ""} letter${items.length === 1 ? "" : "s"}`;
+  $("sum").textContent = !items.length ? "" : plain && total > items.length ? `${items.length} of ${total} ${word}letters` : `${items.length}${cursor ? "+" : ""} ${word}letter${items.length === 1 ? "" : "s"}`;
 }
 
 const seen = new IntersectionObserver((entries) => {
@@ -300,7 +351,7 @@ const seen = new IntersectionObserver((entries) => {
     if (!path) continue;
     blobUrl(path).then((u) => { const box = e.target.querySelector(".thumbbox"); if (u && box) box.replaceChildren(Object.assign(el("img", "thumb"), { src: u, alt: "" }), ...box.querySelectorAll(".badge")); });
   }
-}, { rootMargin: "200px" });
+}, { root: $("rows"), rootMargin: "200px" });
 
 function rowEl(i) {
   const li = el("li", `row${i.status === "new" ? " unread" : ""}${picked.has(i.id) ? " picked" : ""}`);
@@ -322,17 +373,13 @@ function rowEl(i) {
   const r1 = el("div", "r1");
   const first = el("a", "first", summary(i.text) || "(no text)");
   first.href = encodeHash({ ...S, letter: i.id });
-  r1.append(first, el("span", "when", relativeTime(i.created_at)));
+  const when = el("time", "when", rowTime(i.created_at)); when.title = fullTime(i.created_at);
+  r1.append(first, when);
   const r2 = el("div", "r2");
   if (i.status !== "new") r2.append(statusPill(i));
   const p = prio(i.priority); if (p) r2.append(p);
-  r2.append(el("span", "box", boxName(i.project)), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
-  const meta = [i.screen, buildLabel(i), i.platform].filter(Boolean).join(" · ");
-  const r3 = el("div", "r3");
-  if (meta) r3.append(el("span", "", meta));
-  for (const l of (i.labels || []).slice(0, 3)) r3.append(el("span", "lbl", l));
-  if ((i.labels || []).length > 3) r3.append(el("span", "lbl more", `+${i.labels.length - 3}`));
-  body.append(r1, r2, r3);
+  r2.append(el("span", "box", boxName(i.project)), el("span", "sep"), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
+  body.append(r1, r2);
   li.append(body);
   li.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openLetter(i.id, true); });
   if (i.attachment_count) seen.observe(li);
@@ -432,7 +479,7 @@ function toast(msg, onUndo, ms = 7000) {
   t.hidden = false; t.style.bottom = "20px";
   // sit above a bar that would cover it (bulk bar, sticky decision bar on narrow panes)
   const tr = t.getBoundingClientRect();
-  for (const bar of [$("bulk"), document.querySelector(".d-main")]) {
+  for (const bar of [$("bulk"), document.querySelector(".comp")]) {
     const r = bar && !bar.hidden ? bar.getBoundingClientRect() : null;
     if (r && r.height && r.left < tr.right && r.right > tr.left && r.top < tr.bottom && r.bottom > tr.top) t.style.bottom = `${innerHeight - r.top + 12}px`;
   }
@@ -445,6 +492,7 @@ const PATCH_FIELDS = ["status", "note", "priority", "labels", "duplicate_of", "f
 
 /** Local effect of a patch; labels_add / labels_remove only exist on bulk. */
 function applyLocal(i, patch) {
+  const was = { status: i.status, note: i.note, facts: i.facts_confirmed === true };
   // The server's rule for the owner's word on the facts: another decision text or a status other than ready and doing drops it, a Ready decision sets it.
   if ("note" in patch && patch.note !== i.note) i.facts_confirmed = false;
   if (patch.status) i.facts_confirmed = patch.status === "ready" ? patch.facts_confirmed === true : patch.status === "doing" ? !!i.facts_confirmed : false;
@@ -456,6 +504,9 @@ function applyLocal(i, patch) {
   if (patch.labels) i.labels = [...patch.labels];
   if (patch.labels_add) i.labels = [...new Set([...(i.labels || []), ...patch.labels_add])];
   if (patch.labels_remove) i.labels = (i.labels || []).filter((l) => !patch.labels_remove.includes(l));
+  // With the server's events, show the decision in the thread at once; refreshEvents swaps in the real list.
+  const status = i.status !== was.status ? i.status : null, note = "note" in patch && i.note !== was.note ? i.note ?? "" : null, facts = i.facts_confirmed === true;
+  if (Array.isArray(i.events) && (status || note != null || facts !== was.facts)) i.events = [...i.events, { id: -Date.now(), at: new Date().toISOString(), actor: "owner", status, note, agent_note: null, facts: status === "ready" || facts !== was.facts ? facts : null }];
 }
 const snap = (i) => Object.fromEntries(["id", ...PATCH_FIELDS].map((k) => [k, Array.isArray(i[k]) ? [...i[k]] : i[k] ?? null]));
 
@@ -464,7 +515,6 @@ const bulk = async (ids, patch) => { for (let k = 0; k < ids.length; k += 200) a
 
 /** Send a patch for letters. `advance` moves the reading pane to the next letter when the letter leaves the list. */
 async function remote(ids, patch) {
-  await saving; // a decision text saved on leaving the box goes first: the server drops the facts flag when the text changes
   const only = ["status", "priority", "labels_add", "labels_remove"];
   if (ids.length > 1 && Object.keys(patch).every((k) => only.includes(k))) return bulk(ids, patch);
   await Promise.all(ids.map((id) => {
@@ -474,7 +524,7 @@ async function remote(ids, patch) {
   }));
 }
 
-async function act(ids, patch, { verb, advance = false, counts: decided = false } = {}) {
+async function act(ids, patch, { verb, advance = false, counts: decided = false, draft = null } = {}) {
   const targets = ids.map((id) => find(id)).filter(Boolean);
   if (!targets.length) return;
   const before = targets.map(snap);
@@ -501,6 +551,7 @@ async function act(ids, patch, { verb, advance = false, counts: decided = false 
   } catch (e) {
     if (e instanceof AuthError) return;
     for (const i of targets) { Object.assign(i, before.find((b) => b.id === i.id)); }
+    if (draft) { drafts.set(draft.id, draft.text); keepDrafts(); } // the typed text comes back with the box
     for (const r of removed.sort((a, b) => a.index - b.index)) items.splice(Math.min(r.index, items.length), 0, r.item);
     if (decided) tri.done -= 1;
     renderList();
@@ -511,8 +562,22 @@ async function act(ids, patch, { verb, advance = false, counts: decided = false 
   }
   undo.push({ before, patch, removed, decided });
   toast(verb, true);
-  refreshCounts();
+  refreshCounts(); refreshEvents(ids);
   if (nextId != null && removed.length) topUp();
+}
+
+/** Swap the thread's local events for the server's list (ids and times) once the server has the change. */
+async function refreshEvents(ids) {
+  for (const id of ids) {
+    const i = find(id);
+    if (!Array.isArray(i?.events)) continue;
+    try {
+      const { events } = await getJson(`/api/feedback/${id}`);
+      if (!Array.isArray(events)) continue;
+      for (const x of [find(id), details.get(id)]) if (x) x.events = events;
+      if (detail?.id === id && S.letter === id) paintMsgs();
+    } catch {}
+  }
 }
 
 /* ---------- delete: sent when the toast ends, so Undo only puts the letters back ---------- */
@@ -594,7 +659,7 @@ async function doUndo() {
   } catch (err) {
     if (!(err instanceof AuthError)) toast(`Could not undo: ${why(err)}. Reload to see the real state.`);
   }
-  refreshCounts();
+  refreshCounts(); refreshEvents(e.before.map((b) => b.id));
 }
 
 /** In triage keep a few letters ahead of the cursor so the queue never runs dry mid-session. */
@@ -605,21 +670,31 @@ function topUp() {
   loadList(true).finally(() => { moreBusy = false; });
 }
 
-/* ---------- reading pane ---------- */
+/* ---------- reading pane: the letter with its tabs, the thread with the agent, and the composer ---------- */
 
 const photosOf = (i) => photoPaths(i);
-let shown = null; // {id, photoIdx, node} reuse the photo area while the same letter repaints
-const wideById = new Map(); // letter id -> its first image is landscape, measured once loaded
-let draft = { id: 0, text: "" };
+let shown = null; // {id, idx} the photo on show, kept while the same letter repaints
+let tab = "letter"; // letter | data | brief; back to the letter when another letter opens
+let paintedId = 0; // the letter the panes show
+// Text typed in the composer and not sent yet, per letter. It lives in the browser (a reload in the same tab keeps it); the server gets it with Ready.
+const drafts = new Map(Object.entries((() => { try { return JSON.parse(sessionStorage.getItem("postbox_drafts")) || {}; } catch { return {}; } })()).map(([k, v]) => [Number(k), v]));
+const keepDrafts = () => { try { sessionStorage.setItem("postbox_drafts", JSON.stringify(Object.fromEntries([...drafts].slice(-50)))); } catch {} };
+
+/** One message in the letter pane (placeholder, skeleton, error) and no thread. */
+function setPane(node) {
+  $("detail").classList.add("none");
+  $("letter").replaceChildren(node); $("thread").replaceChildren();
+  paintedId = 0;
+}
 
 function showLetter() {
   const id = S.letter;
-  if (!id) { shown = null; detail = null; $("detail").replaceChildren(placeholder()); $("shell").classList.remove("open"); return; }
+  if (!id) { shown = null; detail = null; setPane(placeholder()); $("shell").classList.remove("open"); return; }
   $("shell").classList.add("open");
   const i = find(id);
   detail = i || null;
   if (i) paintLetter(true);
-  else { const sk = el("div", "skeleton-detail"); sk.setAttribute("aria-busy", "true"); sk.append(el("i"), el("i"), el("i")); $("detail").replaceChildren(sk); }
+  else { const sk = el("div", "skeleton-detail"); sk.setAttribute("aria-busy", "true"); sk.append(el("i"), el("i"), el("i")); setPane(sk); }
   dirty.delete(id);
   getJson(`/api/feedback/${id}`).then((d) => {
     if (S.letter !== id) return;
@@ -636,7 +711,7 @@ function showLetter() {
     m.append(el("strong", "", gone ? "This letter no longer exists." : "Could not open this letter."),
       el("span", "", gone ? "It may have been cleaned up. Pick another from the list." : `${e.message}. Check your connection, then try again.`));
     if (!gone) { const b = el("button", "", "Try again"); b.type = "button"; b.addEventListener("click", showLetter); m.append(b); }
-    $("detail").replaceChildren(m);
+    setPane(m);
   });
   markCurrent(); topUp();
   // warm the next letters so the next key press shows its photo at once
@@ -658,113 +733,148 @@ function closeLetter() { saveDraft(); S.letter = 0; commit(); showLetter(); sync
 
 /** Is the owner's word on the facts in force: a Ready or In progress letter whose Ready decision confirmed them. */
 const factsOn = (i) => !!i.facts_confirmed && (i.status === "ready" || i.status === "doing");
-/** Show a changed flag in place: a repaint on blur would swallow the click that caused the blur. */
-function showFacts(i) {
-  $("detail").querySelector(".d-main .facts")?.classList.toggle("on", i.status === "ready" && !!i.facts_confirmed);
-  const tag = $("detail").querySelector(".facts-tag"); if (tag) tag.hidden = !factsOn(i);
-}
 
-let saving = Promise.resolve();
+/** Keep what is typed in the composer, so another letter, a repaint or a reload does not lose it. Nothing goes to the server until Ready. */
 function saveDraft() {
   const t = $("decision");
   if (!t || !detail || String(detail.id) !== t.dataset.id) return;
-  const v = t.value.trim();
-  if (v !== (detail.note || "")) {
-    const id = detail.id, li = items.find((x) => x.id === id);
-    detail.note = v; detail.facts_confirmed = false; if (li) { li.note = v; li.facts_confirmed = false; }
-    showFacts(detail);
-    saving = send("PATCH", `/api/feedback/${id}`, { note: v }).then(() => {}, () => toast("Could not save the decision text."));
-  }
+  if (t.value.trim()) drafts.set(detail.id, t.value); else drafts.delete(detail.id);
+  keepDrafts();
 }
 
+/** Repaint the letter, the thread and the composer; scroll and the typed text stay when it is the same letter. */
 function paintLetter(fresh = false) {
   const i = detail; if (!i) return;
-  const pane = $("detail");
-  const keepText = $("decision")?.dataset.id === String(i.id) && !fresh ? $("decision").value : null;
-  const hadFocus = !fresh && document.activeElement === $("decision");
-  const wrap = el("article", `letter${i.attachment_count ? " has-photo" : ""}${i.attachment_count && (wideById.get(i.id) ?? wideShot(i)) ? " wide" : ""}`);
-  wrap.dataset.id = i.id;
+  const first = paintedId !== i.id, same = !fresh && !first;
+  if (first) tab = "letter";
+  const box = $("decision"), mine = box && box.dataset.id === String(i.id);
+  const text = same && mine ? box.value : drafts.get(i.id) ?? "";
+  const focus = same && mine && document.activeElement === box ? [box.selectionStart, box.selectionEnd] : null;
+  const keep = same ? { d: $("detail").scrollTop, l: $("lbody")?.scrollTop, t: $("tscroll")?.scrollTop, n: $("tscroll")?.querySelectorAll(".tev,.tmsg").length } : null;
+  paintedId = i.id;
+  $("detail").classList.remove("none");
+  paintPane();
+  $("thread").replaceChildren(threadHead(i), threadBody(i), composer(i, text));
+  if (keep) { $("detail").scrollTop = keep.d; if ($("lbody")) $("lbody").scrollTop = keep.l; if (keep.n === $("tscroll").querySelectorAll(".tev,.tmsg").length) $("tscroll").scrollTop = keep.t; else $("tscroll").scrollTop = $("tscroll").scrollHeight; }
+  else { $("detail").scrollTop = 0; $("tscroll").scrollTop = $("tscroll").scrollHeight; }
+  if (fresh) $("announce").textContent = `Letter ${i.id}: ${firstLine(i.text)}${S.triage ? `. ${Math.max(0, tri.total - tri.done)} left` : ""}`;
+  if (focus) { $("decision")?.focus(); $("decision")?.setSelectionRange(...focus); }
+}
 
-  const head = el("div", "l-head");
+/** The letter pane alone: header, tabs and the tab's content. */
+function paintPane() {
+  const i = detail; if (!i) return;
+  const body = el("div", "lbody"); body.id = "lbody"; body.setAttribute("role", "tabpanel"); body.setAttribute("aria-labelledby", `tab-${tab}`);
+  body.append(tab === "data" ? dataTab(i) : tab === "brief" ? briefTab(i) : letterTab(i));
+  $("letter").replaceChildren(letterHead(i), body);
+}
+
+function letterHead(i) {
+  const head = el("div", "lh"), row = el("div", "lh1");
   const back = btn("Letters", { cls: "back ghost", ic: "back", click: () => (S.triage ? exitTriage() : closeLetter()) });
   back.setAttribute("aria-label", S.triage ? "Leave triage" : "Back to the letters");
   const copy = btn("Copy for agent", { cls: "copy ghost", ic: "copy", title: "Copy this letter as a brief for the agent", click: () => copyText(brief(i), "Brief copied") });
   copy.setAttribute("aria-label", "Copy for agent");
-  const idLine = el("div", "l-id");
-  idLine.append(el("h2", "", `#${i.id} · ${boxName(i.project)}`), statusPill(i), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
-  if (i.source === "web") idLine.append(el("span", "kind", "added by hand"));
-  const factsTag = el("span", "kind facts-tag", "facts confirmed"); factsTag.hidden = !factsOn(i);
-  idLine.append(factsTag);
-  head.append(back, idLine, copy);
-
-  const photo = i.attachment_count ? photoArea(i) : null;
-
-  const said = textBlock(i);
-  const text = el("div", "l-evidence");
-  const dl = contextList(i);
-  if (i.marks?.length) {
-    // Numbered like the red frames the widget drew on the screenshot.
-    const ol = el("ol", "marks");
-    for (const m of i.marks) {
-      const li = el("li");
-      if (m.type === "area") li.append(el("span", "muted", "Area in "));
-      li.append(Object.assign(el("code", "", m.selector), { title: [m.html, m.style].filter(Boolean).join("\n") }));
-      if (m.text) li.append(el("span", "muted", ` "${m.text}"`));
-      ol.append(li);
-    }
-    const dd = el("dd"); dd.append(ol);
-    dl.append(el("dt", "", "Marked"), dd);
+  row.append(back, el("h2", "", `#${i.id} · ${boxName(i.project)}`), ...(i.status === "new" ? [] : [statusPill(i)]), el("span", "kind", KIND_LABEL[i.kind] || i.kind));
+  if (i.source === "web") row.append(el("span", "ltag", "added by hand"));
+  const facts = el("span", "ltag facts-tag", "facts confirmed"); facts.hidden = !factsOn(i);
+  row.append(facts, el("span", "spacer"), copy);
+  const c = agentCounts(i), tabs = el("div", "tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Letter views");
+  const keys = ["letter", "data", "brief"];
+  for (const [k, label] of [["letter", "Letter"], ["data", "Agent data"], ["brief", "Brief"]]) {
+    const b = el("button", "", label); b.type = "button"; b.id = `tab-${k}`; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(tab === k)); b.setAttribute("aria-controls", "lbody"); b.tabIndex = tab === k ? 0 : -1;
+    if (k === "data" && c.total) b.append(el("span", `n${c.bad ? " err" : ""}`, String(c.total)));
+    b.addEventListener("click", () => setTab(k));
+    b.addEventListener("keydown", (e) => { const n = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (n) { e.preventDefault(); setTab(keys[(keys.indexOf(k) + n + 3) % 3]); } });
+    tabs.append(b);
   }
-  text.append(dl);
-  if (i.trail?.length) text.append(timedList("Steps before sending", "steps", i.trail.map((s) => [stepVerb(s), stepWhat(s), s.seconds_before]), true));
-  if (i.logs?.length) text.append(timedList("Page errors and failed requests", "", i.logs.map((e) => [e.kind, logWhat(e), e.seconds_before]), i.logs.length <= 5));
-  if (i.duplicates?.length) {
-    const d = el("div", "dups"); d.append(el("strong", "", `${i.duplicates.length} duplicate${i.duplicates.length === 1 ? "" : "s"} folded in`));
-    const ul = el("ul"); for (const x of i.duplicates) { const li = el("li"); const a = el("button", "linklike", `#${x.id} ${x.text}`); a.type = "button"; a.addEventListener("click", () => openLetter(x.id)); li.append(a); ul.append(li); }
-    d.append(ul); text.append(d);
-  }
-  if (i.duplicate_of) {
-    const d = el("p", "dupof"); d.append("Duplicate of ");
-    const a = el("button", "linklike", `#${i.duplicate_of}`); a.type = "button"; a.addEventListener("click", () => openLetter(i.duplicate_of)); d.append(a);
-    text.append(d);
-  }
-  if (i.agent_note) text.append(agentNote(i));
+  head.append(row, tabs);
+  return head;
+}
+function setTab(k) { tab = k; paintPane(); $(`tab-${k}`)?.focus(); }
 
-  const decide = decisionBlock(i, keepText);
-  const side = el("div", "l-side");
-  side.append(text, decide);
-  const saidBox = said.length ? el("div", "l-said") : null;
-  saidBox?.append(...said);
-  wrap.append(head, ...(saidBox ? [saidBox] : []), ...(photo ? [photo] : []), side);
-  pane.replaceChildren(wrap);
-  if (fresh) { pane.scrollTop = 0; $("announce").textContent = `Letter ${i.id}: ${firstLine(i.text)}${S.triage ? `. ${Math.max(0, tri.total - tri.done)} left` : ""}`; }
-  if (hadFocus) $("decision")?.focus();
+/** The Letter tab: what the tester wrote and showed, one line of context, and a way to the Agent data tab. */
+function letterTab(i) {
+  const w = el("div", "lwrap");
+  const { title, body } = splitTitle(i.text);
+  if (title) w.append(el("h1", "ltitle", title));
+  if (body) w.append(el("p", title ? "ltext" : "ltext strong", body));
+  if (i.attachment_count) w.append(photoArea(i));
+  const rows = contextRows(i), row = (k) => rows.find((r) => r.k === k);
+  const cl = el("div", "cline"), part = (ic, ...kids) => { const s = el("span"); s.append(icon(ic), ...kids); cl.append(s); return s; };
+  const page = row("Page"), screen = row("Screen"), device = row("Device");
+  if (page) part("link", Object.assign(el("a", "", page.v), { href: page.href, target: "_blank", rel: "noopener noreferrer", title: page.href }));
+  else if (screen) part("phone", screen.v);
+  if (device) part("device", device.v);
+  if (i.created_at) { const t = part("clock", fmtTime(i.created_at, Date.now(), true)); t.title = fullTime(i.created_at); }
+  if (cl.children.length) w.append(cl);
+  const sum = agentSummary(i);
+  if (sum.length) {
+    const b = el("button", "alink"); b.type = "button";
+    const txt = el("span"); txt.append(el("b", "", "Agent data: "));
+    sum.forEach((p, n) => { if (n) txt.append(" · "); txt.append(p.err ? el("span", "err", p.text) : p.text); });
+    b.append(icon("cpu"), txt, icon("next"));
+    b.addEventListener("click", () => setTab("data"));
+    w.append(b);
+  }
+  return w;
 }
 
-/** What the agent wrote (progress, or what it changed and how it checked), kept apart from the owner's decision. */
+/** The Agent data tab: what the agent reads besides the words, as plain tables. */
+function dataTab(i) {
+  const w = el("div", "ad");
+  const table = (cls, rows) => { const t = el("table", cls), tb = el("tbody"); for (const cells of rows) { const tr = el("tr"); for (const c of cells) { const td = el("td", c.cls); td.append(...[].concat(c.kids)); tr.append(td); } tb.append(tr); } t.append(tb); return t; };
+  const section = (title, n, ...kids) => { const s = el("section"), h = el("h3", "", title); if (n != null) h.append(el("span", "muted", String(n))); s.append(h, ...kids); w.append(s); };
+  const timed = (rows) => table("", rows.map(([k, what, secs, cls]) => [{ cls: "k", kids: k }, { cls, kids: what }, { cls: "s", kids: `${secs} s` }]));
+  if (i.marks?.length) {
+    section("Marked on the page", i.marks.length, table("mk", i.marks.map((m, n) => {
+      const d = markDetail(m), code = Object.assign(el("code", "", m.selector), { title: m.html || "" });
+      const head = m.type === "area" ? [`area ${d.box}, inside `, code] : [code, ...(m.text ? [` "${m.text}"`] : [])];
+      const sub = (m.type === "area" ? [d.style] : [d.box, d.style]).filter(Boolean).join(" · ");
+      return [{ kids: el("span", "num", String(n + 1)) }, { kids: [...head, ...(sub ? [Object.assign(el("div", "sub"), { textContent: sub })] : [])] }];
+    })));
+  }
+  if (i.trail?.length) section("Steps before sending", i.trail.length, timed(i.trail.map((s) => [stepVerb(s), stepWhat(s), s.seconds_before])));
+  if (i.logs?.length) section("Page errors and failed requests", i.logs.length, timed(i.logs.map((e) => [e.kind, logWhat(e), e.seconds_before, "e"])));
+  const dev = deviceRows(i);
+  if (dev.length) section("Device and build", null, table("", dev.map((r) => [{ cls: "k", kids: r.k }, { kids: r.v }])));
+  if (i.duplicates?.length) {
+    const ul = el("ul", "dups");
+    for (const x of i.duplicates) { const li = el("li"), a = el("button", "linklike", `#${x.id} ${x.text}`); a.type = "button"; a.addEventListener("click", () => openLetter(x.id)); li.append(a); ul.append(li); }
+    section("Duplicates folded in", i.duplicates.length, ul);
+  }
+  if (i.duplicate_of) {
+    const a = el("button", "linklike", `#${i.duplicate_of}`); a.type = "button"; a.addEventListener("click", () => openLetter(i.duplicate_of));
+    const p = el("p", "dupof"); p.append("Duplicate of ", a);
+    section("Duplicate", null, p);
+  }
+  w.append(el("p", "foot", "The agent gets all of this in the brief. You rarely need to read it."));
+  return w;
+}
+
+/** The Brief tab: the exact Markdown the agent receives; the owner's own headings are bold, the rest is plain text. */
+function briefTab(i) {
+  const text = brief(i), box = el("div", "brief"), bar = el("div", "bh"), pre = el("pre");
+  bar.append(el("span", "cap", "Markdown · what the agent receives"), el("span", "spacer"), btn("Copy brief", { ic: "copy", click: () => copyText(text, "Brief copied") }));
+  briefLines(text).forEach((l, n, all) => pre.append(l.head ? el("span", "h", l.text) : document.createTextNode(l.text), ...(n < all.length - 1 ? [document.createTextNode("\n")] : [])));
+  box.append(bar, pre);
+  return box;
+}
+
+/** What the agent wrote (progress, or what it changed and how it checked), kept apart from the owner's decision; used in the photo viewer. */
 function agentNote(i) {
   const d = el("div", "agent-note");
   d.append(el("h4", "", "From the agent"), el("p", "", i.agent_note));
   return d;
 }
 
-/** The headline (when the first line reads like one) and the body; a list or one long paragraph is all body. */
+/** The headline (when the first line reads like one) and the body; a list or one long paragraph is all body. Used in the photo viewer. */
 function textBlock(i) {
   const { title, body } = splitTitle(i.text);
   return [...(title ? [el("h3", "l-title", title)] : []), ...(body ? [el("p", title ? "l-text" : "l-text strong", body)] : [])];
 }
 
-/** A titled list of lines, each [what kind, the line, seconds before sending]: the page's errors, the tester's last steps. */
-function timedList(title, cls, rows, open) {
-  const d = el("details", `logs ${cls}`.trim()); d.open = open;
-  d.append(el("summary", "", `${title} (${rows.length})`));
-  const ul = el("ul");
-  for (const [kind, what, secs] of rows) { const li = el("li"); li.append(el("span", "lk", kind), el("span", "lm", what), el("span", "lt", `${secs} s`)); li.title = `${secs} s before sending`; ul.append(li); }
-  d.append(ul);
-  return d;
-}
-
-/** Context rows (page, device, build, received), shared by the letter and the photo viewer. */
+/** Context rows (page, device, build, received) for the photo viewer. */
 function contextList(i, extra = []) {
   const dl = el("dl", "ctx");
   for (const r of [...contextRows(i), ...extra]) {
@@ -781,7 +891,7 @@ function photoArea(i) {
   if (shown?.id !== i.id) shown = { id: i.id, idx: 0 };
   const paths = photosOf(i);
   const idx = Math.min(shown.idx, paths.length - 1);
-  const box = el("div", "photo");
+  const box = el("div", "photo"), frame = el("div", "frame");
   const stage = el("button", "stage");
   stage.type = "button"; stage.title = "Open photo viewer (space)"; stage.setAttribute("aria-label", `Open photo ${idx + 1} of ${paths.length} in the viewer`);
   const slot = el("span", "ph", "Loading photo"); stage.append(slot);
@@ -789,24 +899,19 @@ function photoArea(i) {
     if (!slot.isConnected) return;
     if (u === "") { slot.textContent = "This photo is gone: images are deleted after 90 days"; return; }
     if (!u) { slot.className = "ph bad"; slot.textContent = "This photo could not be loaded"; return; }
-    const img = Object.assign(el("img", "main-img"), { src: u, alt: `Photo ${idx + 1} of ${paths.length}` });
-    // The first image sets the layout for the letter: a wide one (a desktop page) stacks above the text, a tall one sits beside it.
-    if (idx === 0) img.addEventListener("load", () => {
-      const wide = img.naturalWidth > img.naturalHeight * 1.15;
-      wideById.set(i.id, wide);
-      img.closest(".letter")?.classList.toggle("wide", wide);
-    }, { once: true });
-    slot.replaceWith(img);
+    slot.replaceWith(Object.assign(el("img", "main-img"), { src: u, alt: `Photo ${idx + 1} of ${paths.length}` }));
   });
   stage.addEventListener("click", () => openViewer(idx));
-  box.append(stage);
+  frame.append(stage);
+  box.append(frame);
   if (paths.length > 1) {
+    frame.append(el("span", "pc", `${idx + 1} / ${paths.length}`));
     const strip = el("div", "strip"); strip.setAttribute("role", "group"); strip.setAttribute("aria-label", "Photos");
     paths.forEach((p, n) => {
       const b = el("button", n === idx ? "on" : "");
       b.type = "button"; b.setAttribute("aria-label", `Show photo ${n + 1}`); b.setAttribute("aria-pressed", String(n === idx));
       blobUrl(p).then((u) => { if (u) b.append(Object.assign(el("img"), { src: u, alt: "" })); });
-      b.addEventListener("click", () => { shown.idx = n; paintLetter(); });
+      b.addEventListener("click", () => { shown.idx = n; paintPane(); });
       strip.append(b);
     });
     box.append(strip);
@@ -814,53 +919,36 @@ function photoArea(i) {
   return box;
 }
 
-function decisionBlock(i, keepText) {
-  const sec = el("section", "decide"); sec.setAttribute("aria-label", "Decision");
-  const lab = el("label", "d-label", "Decision for the agent"); lab.htmlFor = "decision";
-  const ta = el("textarea"); ta.id = "decision"; ta.dataset.id = i.id; ta.rows = 3; ta.maxLength = 4000;
-  ta.value = keepText ?? (i.note || "");
-  ta.placeholder = "What should the agent do? Add acceptance criteria. Needed before Ready, optional for the rest.";
-  const hint = el("span", "d-hint small muted", "Enter sends it as Ready, Ctrl+Enter as Ready with the facts confirmed, Shift+Enter adds a line, Esc leaves the box");
-  ta.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { e.stopPropagation(); ta.blur(); }
-    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ta.blur(); decide(e.ctrlKey || e.metaKey ? "readyFacts" : "ready"); }
-  });
-  ta.addEventListener("blur", saveDraft);
-  const note = el("div", "d-note");
-  note.append(lab, ta, hint);
-  sec.append(note);
+/* ---------- thread: priority, labels, what happened, and the composer ---------- */
 
-  const main = el("div", "d-main");
-  const confirmed = i.status === "ready" && !!i.facts_confirmed;
-  main.append(
-    btn("Ready for agent", { cls: `big ready${i.status === "ready" && !confirmed ? " on" : ""}`, ic: "send", key: "r", title: "Ready for the agent. The facts in the letter are not confirmed: the agent writes [to confirm] in place of them", click: () => readyKey() }),
-    btn("Ready - facts are right", { cls: `big facts${confirmed ? " on" : ""}`, ic: "check", key: "f", title: "Ready for the agent. The phone numbers, addresses, prices, hours and links in the letter are right: the agent may use them as written", click: () => readyKey(true) }),
-    btn("Won't fix", { cls: `big${i.status === "wont_fix" ? " on" : ""}`, ic: "ban", key: "w", click: () => decide("wont") }),
-    btn("Duplicate of...", { cls: `big${i.status === "duplicate" ? " on" : ""}`, ic: "dup", key: "d", click: () => decide("dup") }),
-  );
-  sec.append(main);
+function moreButton() {
+  const b = el("button", "icon ghost"); b.append(icon("dots"));
+  b.title = "More"; b.setAttribute("aria-label", "More: back to unread, undo, delete"); b.dataset.align = "right";
+  return menuButton(b, () => [
+    { label: "Back to unread", key: "u", click: () => decide("unread") },
+    { label: "Undo", key: "z", click: doUndo },
+    { sep: true },
+    { label: "Delete", key: "#", danger: true, click: () => deleteLetters([detail.id]) },
+  ]);
+}
 
-  const rest = el("div", "d-rest");
-  const row = el("div", "d-row");
-  const pg = el("div", "seg"); pg.setAttribute("role", "radiogroup"); pg.setAttribute("aria-label", "Priority");
-  PRIORITIES.forEach((p) => {
-    const b = el("button"); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(i.priority === p.n));
-    b.append(el("kbd", "", String(p.n + 1)), document.createTextNode(p.label));
-    b.title = `${p.label} (${p.n + 1})`;
-    b.addEventListener("click", () => setPriority(p.n));
-    pg.append(b);
-  });
-  row.append(el("span", "d-cap", "Priority"), pg);
-
-  const lrow = el("div", "d-row");
-  const chips = el("div", "lbls");
+function threadHead(i) {
+  const head = el("div", "thh"), h = el("h3", "", "Thread with the agent");
+  h.append(el("span", "spacer"), moreButton());
+  const props = el("div", "props");
+  const pr = el("button", "prop");
+  pr.append(icon("flag"), "Priority ", el("b", "", i.priority == null ? "Not set" : priorityLabel(i.priority)), icon("down"));
+  props.append(menuButton(pr, () => [
+    ...PRIORITIES.map((p) => ({ label: p.label, on: i.priority === p.n, key: String(p.n + 1), click: () => setPriorityTo(p.n) })),
+    { label: "Not set", on: i.priority == null, click: () => setPriorityTo(null) },
+  ]));
   for (const l of i.labels || []) {
-    const c = el("span", "lbl rm"); c.append(el("span", "", l));
-    const x = el("button"); x.type = "button"; x.setAttribute("aria-label", `Remove label ${l}`); x.append(icon("x"));
+    const c = el("span", "lbl"); c.append(l);
+    const x = el("button"); x.type = "button"; x.setAttribute("aria-label", `Remove label ${l}`); x.title = "Remove label"; x.append(icon("x"));
     x.addEventListener("click", () => act([i.id], { labels: i.labels.filter((y) => y !== l) }, { verb: `Label ${l} removed` }));
-    c.append(x); chips.append(c);
+    c.append(x); props.append(c);
   }
-  const addBtn = btn("Label", { cls: "small-btn", ic: "tag", key: "l", click: () => focusLabel() });
+  const addBtn = btn("Label", { cls: "addl", ic: "tag", key: "l", click: () => focusLabel() });
   const form = el("form", "lform"); form.hidden = true;
   const inp = el("input"); inp.id = "label-in"; inp.setAttribute("list", "labels-dl"); inp.maxLength = 40; inp.placeholder = "new-label"; inp.autocomplete = "off"; inp.setAttribute("aria-label", "New label");
   const dl = el("datalist"); dl.id = "labels-dl"; dl.append(...knownLabels(items).filter((l) => !(i.labels || []).includes(l)).map((l) => new Option(l)));
@@ -874,19 +962,9 @@ function decisionBlock(i, keepText) {
   });
   inp.addEventListener("input", () => { err.textContent = ""; });
   inp.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); form.hidden = true; addBtn.hidden = false; } });
-  lrow.append(el("span", "d-cap", "Labels"), chips, addBtn, form);
-
-  const more = el("div", "d-row d-more");
-  more.append(
-    btn("Skip", { ic: "skip", key: "s", title: "Keep for later and show the next letter", click: () => decide("skip") }),
-    btn("Done", { ic: "check", key: "e", click: () => decide("done") }),
-    btn("Back to unread", { ic: "back", key: "u", click: () => decide("unread") }),
-    btn("Undo", { ic: "undo", key: "z", click: doUndo }),
-    btn("Delete", { cls: "del", ic: "trash", key: "#", title: "Delete this letter and its photos; Undo for 5 seconds", click: () => deleteLetters([i.id]) }),
-  );
-  rest.append(row, lrow, more);
-  sec.append(rest);
-  return sec;
+  props.append(addBtn, form);
+  head.append(h, props);
+  return head;
 }
 
 function focusLabel() {
@@ -894,23 +972,91 @@ function focusLabel() {
   f.hidden = false; f.previousElementSibling.hidden = true; $("label-in").focus();
 }
 
+function threadNode(x) {
+  if (x.kind === "event") { const d = el("div", "tev"); d.append(icon(x.icon), el("span", "", x.text)); if (x.title) d.title = x.title; return d; }
+  if (x.kind === "empty") { const d = el("div", "tnone"); d.append(el("b", "", x.title), x.text); return d; }
+  const you = x.who === "you", m = el("div", `tmsg ${you ? "me" : "ai"}`), who = el("div", "who"), av = el("span", "av");
+  av.append(icon(you ? "user" : "bot"));
+  who.append(av, el("b", "", you ? "You" : "Agent"));
+  if (x.label) who.append(el("span", "", x.label));
+  who.append(el("span", "spacer"));
+  if (x.time) who.append(Object.assign(el("span", "", x.time), { title: x.title }));
+  m.append(who, el("p", "", x.text));
+  if (x.foot) { const f = el("div", `foot${x.foot.ok ? " ok" : ""}`); f.append(icon(x.foot.icon), el("span", "", x.foot.text)); m.append(f); }
+  return m;
+}
+function threadBody(i) {
+  const scroll = el("div", "tscroll"), msgs = el("div", "msgs");
+  scroll.id = "tscroll"; msgs.append(...threadItems(i).map(threadNode)); scroll.append(msgs);
+  return scroll;
+}
+/** The messages alone, when only the events changed (the server's answer after a decision). */
+function paintMsgs() {
+  const i = detail, box = $("tscroll")?.firstElementChild; if (!i || !box) return;
+  box.replaceChildren(...threadItems(i).map(threadNode));
+}
+
+function composer(i, text) {
+  const comp = el("div", "comp");
+  const closed = closedText(i);
+  if (closed) {
+    const row = el("div", "closed"), t = el("span", `txt${i.status === "done" ? " ok" : ""}`);
+    t.append(icon(i.status === "done" ? "check" : i.status === "wont_fix" ? "ban" : "dup"), closed);
+    row.append(t, btn("Reopen", { ic: "reopen", key: "u", title: "Back to unread", click: () => decide("unread") }), moreButton());
+    comp.append(row);
+    return comp;
+  }
+  const live = i.status === "ready" || i.status === "doing", confirmed = i.status === "ready" && !!i.facts_confirmed;
+  const ta = el("textarea"); ta.id = "decision"; ta.dataset.id = i.id; ta.maxLength = 4000; ta.value = text;
+  ta.setAttribute("aria-label", "Decision for the agent");
+  ta.placeholder = i.status === "new" ? "What should the agent do? Add how you will know it is done." : "Change the decision, or add to it…";
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); ta.blur(); }
+    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ta.blur(); decide(e.ctrlKey || e.metaKey ? "readyFacts" : "ready"); }
+  });
+  ta.addEventListener("blur", saveDraft);
+  const hint = el("p", "hint");
+  hint.append(el("kbd", "", "Enter"), ` ${live ? "update" : "Ready"} · `, el("kbd", "", `${mac ? "⌘" : "Ctrl"} Enter`), " facts right · ", el("kbd", "", "⇧ Enter"), " line");
+  const act2 = el("div", "act2");
+  act2.append(
+    btn("Won't fix", { ic: "ban", key: "w", click: () => decide("wont") }),
+    btn("Duplicate…", { ic: "dup", key: "d", title: "Duplicate of another letter", click: () => decide("dup") }),
+    i.status === "doing" ? btn("Done", { ic: "check", key: "e", click: () => decide("done") }) : btn("Skip", { ic: "skip", key: "s", title: "Keep for later and show the next letter", click: () => decide("skip") }),
+    el("span", "spacer"), moreButton(),
+  );
+  const act = el("div", "act");
+  act.append(
+    btn(live ? "Update decision" : "Ready for agent", { cls: "primary", ic: "send", key: "r", title: "Ready for the agent. The facts in the letter are not confirmed: the agent writes [to confirm] in place of them", click: () => readyKey() }),
+    btn("Facts right", { cls: `facts${confirmed ? " on" : ""}`, ic: "check", key: "f", title: "Ready for the agent. The phone numbers, addresses, prices, hours and links in the letter are right: the agent may use them as written", click: () => readyKey(true) }),
+  );
+  comp.append(ta, hint, act, act2);
+  return comp;
+}
+
 function setPriority(n) {
   if (!detail) return;
-  const same = detail.priority === n;
-  act([detail.id], { priority: same ? null : n }, { verb: same ? "Priority cleared" : `Priority set to ${priorityLabel(n).toLowerCase()}` });
+  setPriorityTo(detail.priority === n ? null : n);
+}
+function setPriorityTo(n) {
+  if (!detail) return;
+  act([detail.id], { priority: n }, { verb: n == null ? "Priority cleared" : `Priority set to ${priorityLabel(n).toLowerCase()}` });
 }
 
 /** One decision on the open letter; decisions advance to the next letter, modifiers (priority, labels) do not. */
 function decide(kind) {
   const i = detail; if (!i) return;
-  const text = $("decision")?.dataset.id === String(i.id) ? $("decision").value.trim() : (i.note || "");
-  const n = (note) => ({ ...(text !== (i.note || "") ? { note } : {}) });
+  const box = $("decision")?.dataset.id === String(i.id) ? $("decision") : null;
+  // An empty box sends no text and keeps the decision the letter has; a new text replaces it.
+  const text = box ? box.value.trim() : "";
+  const n = text && text !== (i.note || "") ? { note: text } : {};
+  const sends = ["ready", "readyFacts", "wont", "done"].includes(kind) && text ? { id: i.id, text: box.value } : null;
+  if (sends) { box.value = ""; drafts.delete(i.id); keepDrafts(); }
   if (kind === "ready" || kind === "readyFacts") {
     const facts = kind === "readyFacts";
-    act([i.id], { status: "ready", ...(facts ? { facts_confirmed: true } : {}), ...n(text) }, { verb: `#${i.id} is ready for the agent${facts ? ", facts confirmed" : ""}`, advance: true, counts: true });
+    act([i.id], { status: "ready", ...(facts ? { facts_confirmed: true } : {}), ...n }, { verb: `#${i.id} is ready for the agent${facts ? ", facts confirmed" : ""}`, advance: true, counts: true, draft: sends });
   }
-  else if (kind === "wont") act([i.id], { status: "wont_fix", ...n(text) }, { verb: `#${i.id} marked won't fix`, advance: true, counts: true });
-  else if (kind === "done") act([i.id], { status: "done", ...n(text) }, { verb: `#${i.id} marked done`, advance: true, counts: true });
+  else if (kind === "wont") act([i.id], { status: "wont_fix", ...n }, { verb: `#${i.id} marked won't fix`, advance: true, counts: true, draft: sends });
+  else if (kind === "done") act([i.id], { status: "done", ...n }, { verb: `#${i.id} marked done`, advance: true, counts: true, draft: sends });
   else if (kind === "unread") act([i.id], { status: "new" }, { verb: `#${i.id} back to unread` });
   else if (kind === "dup") pickDuplicate([i.id]);
   else if (kind === "skip") skip();
@@ -922,12 +1068,13 @@ function skip() {
   openLetter(next);
 }
 
-/** `r`: with an empty decision, ask for it first (one decision per letter, never Ready without a word to the agent by accident). */
+/** `r`: with an empty decision, ask for it first (one decision per letter, never Ready without a word to the agent by accident). A closed letter has no box: r reopens it. */
 let asked = 0;
 function readyKey(facts = false) {
   const i = detail; if (!i) return;
   const box = $("decision");
-  if (box && !box.value.trim() && !i.note && asked !== i.id) { asked = i.id; box.focus(); return; }
+  if (!box) { decide("unread"); return; }
+  if (!box.value.trim() && !i.note && asked !== i.id) { asked = i.id; box.focus(); return; }
   decide(facts ? "readyFacts" : "ready");
 }
 
@@ -999,7 +1146,7 @@ function startTriage(keep = false) {
   if (!keep && (S.status !== "new" || S.sort !== "old")) {
     S = { ...S, status: "new", sort: "old", letter: 0, triage: true };
     tri = { total: 0, done: 0, pending: true };
-    picked.clear(); setMode(); commit(); renderRail(); loadList(); syncChrome();
+    picked.clear(); setMode(); commit(); renderFilters(); loadList(); syncChrome();
     return;
   }
   S.triage = true;
@@ -1024,12 +1171,12 @@ function paintTriage() {
     const d = el("div", "empty done");
     d.append(icon("check"), el("strong", "", "Triage finished."), el("span", "", `${p.done} letter${p.done === 1 ? "" : "s"} decided this session. Letters set to Ready are waiting for the agent.`));
     d.append(btn("Leave triage", { cls: "primary", click: exitTriage }));
-    $("detail").replaceChildren(d); $("shell").classList.add("open");
+    setPane(d); $("shell").classList.add("open");
   }
 }
 
 function syncChrome() {
-  if ($("sort").value !== S.sort) $("sort").value = S.sort;
+  $("sort").firstElementChild.textContent = SORTS.find((o) => o.key === S.sort)?.label || "";
   if (document.activeElement !== $("q") && $("q").value.trim() !== S.q) $("q").value = S.q;
   paintTriage(); markCurrent();
 }
@@ -1221,12 +1368,11 @@ function move(dir) {
 
 document.addEventListener("keydown", (e) => {
   if ($("app").hidden || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (document.querySelector("dialog[open]")) return; // each dialog owns its keys; Esc closes natively
+  if (menu || document.querySelector("dialog[open]")) return; // a menu or a dialog owns its keys; Esc closes it
   const t = e.target;
   if (e.key === "Escape") {
     if (typing(t)) { t.blur(); return; }
-    if (document.body.classList.contains("rail-open")) closeRail();
-    else if (S.triage) exitTriage();
+    if (S.triage) exitTriage();
     else if (S.letter) closeLetter();
     else if (picked.size) { picked.clear(); renderList(); }
     return;
@@ -1271,10 +1417,9 @@ async function start() {
   ready = true;
   S = decodeHash(location.hash);
   $("q").value = S.q;
-  $("sort").replaceChildren(...SORTS.map((o) => new Option(o.label, o.key))); $("sort").value = S.sort;
   const wantTriage = S.triage;
   S.triage = false; setMode();
-  renderRail(); showLetter();
+  renderFilters(); showLetter(); syncChrome();
   knownCounts = knownProjects = false;
   const names = loadProjects().then(() => items.length && renderList()).catch((e) => { if (!(e instanceof AuthError)) toast(`Could not load the mailboxes (${why(e)}).`); });
   if (wantTriage) { tri = { total: 0, done: 0, pending: false }; }
@@ -1296,7 +1441,7 @@ $("brand").addEventListener("click", (e) => { e.preventDefault(); if (S.triage) 
 let qTimer = 0;
 $("q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => setFilter({ q: e.target.value.trim() }), 280); });
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(qTimer); setFilter({ q: e.target.value.trim() }); e.target.blur(); } });
-$("sort").addEventListener("change", (e) => setFilter({ sort: e.target.value }));
+menuButton($("sort"), () => SORTS.map((o) => ({ label: o.label, on: S.sort === o.key, click: () => setFilter({ sort: o.key }) })));
 $("group").addEventListener("click", () => { S.group = !S.group; commit(); renderList(); markCurrent(); });
 $("pick-all").addEventListener("change", (e) => { if (e.target.checked) items.forEach((i) => picked.add(i.id)); else picked.clear(); renderList(); });
 $("more").addEventListener("click", () => loadList(true));
@@ -1305,14 +1450,11 @@ $("keys-close").addEventListener("click", () => $("keys").close());
 $("new-btn").addEventListener("click", newLetter);
 $("triage-btn").addEventListener("click", () => startTriage());
 $("texit").addEventListener("click", exitTriage);
-$("filters-btn").addEventListener("click", () => (document.body.classList.contains("rail-open") ? closeRail() : openRail()));
-$("rail-back").addEventListener("click", closeRail);
 for (const d of document.querySelectorAll("dialog:not(#viewer)")) d.addEventListener("click", (e) => { if (e.target === d && d.id !== "newdlg") d.close(); });
 window.addEventListener("popstate", applyHash);
 window.addEventListener("hashchange", applyHash);
 window.addEventListener("pagehide", saveDraft);
 paintTheme();
-const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 for (const k of document.querySelectorAll(".mod")) k.textContent = mac ? "Cmd" : "Ctrl";
 $("n-save").title = `Add letter (${mac ? "Cmd" : "Ctrl"}+Enter)`;
 

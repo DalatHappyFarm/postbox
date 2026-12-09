@@ -122,11 +122,12 @@ export function d1Store(db: D1Database): Store {
       return { rows: rows.results.map(asLetter), counts: { status: status.results as any, screen: screen.results as any } };
     },
     async letter(id) {
-      const [a, atts, dups] = await batch([
+      const [a, atts, dups, events] = await batch([
         st(`select ${LETTER_COLUMNS}, f.logs, f.trail, f.marks, f.element from feedback f join projects p on p.id = f.project_id where f.id = ?`, id),
         st("select position, kind, bytes, content_type from attachments where feedback_id = ? order by position", id),
         // the first line of the text, at most 200 characters
         st("select id, substr(substr(text, 1, instr(text || char(10), char(10)) - 1), 1, 200) as text, attachment_count from feedback where duplicate_of = ? order by id", id),
+        st("select id, at, actor, status, note, agent_note, facts from (select * from feedback_events where feedback_id = ? order by id desc limit 200) order by id", id),
       ]);
       if (!a.results.length) return null;
       const { logs, trail, marks, element, ...rest } = a.results[0];
@@ -134,6 +135,7 @@ export function d1Store(db: D1Database): Store {
         ...asLetter(rest), logs: parse(logs), trail: parse(trail),
         marks: parse(marks) ?? (element ? [{ ...JSON.parse(element), type: "element" }] : null),
         attachments: atts.results, duplicates: dups.results,
+        events: events.results.map((e) => ({ ...e, facts: e.facts === null ? null : !!e.facts })),
       };
     },
     async duplicateCheck(id, target) {
@@ -158,12 +160,13 @@ export function d1Store(db: D1Database): Store {
       // leaving the duplicate status, or clearing the pointer, drops the pointer
       if (typeof p.dup === "number") set("duplicate_of = ?", p.dup);
       else if (p.dup === null || (p.status !== null && p.status !== "duplicate")) set("duplicate_of = null");
+      set("event_actor = ?", p.actor); // the trigger of db/d1/0005 adds the event for this actor when the status or a note changed, and clears the column
       set(`updated_at = ${NOW}`);
       const from = p.from === undefined ? [] : [p.from];
       return (await all(`update feedback set ${sets.join(", ")} where id = ?${from.length ? " and status = ?" : ""} returning id`, ...v, id, ...from)).length > 0;
     },
     async claim(id) {
-      const rows = await all(`update feedback set status = 'doing', updated_at = ${NOW} where id = ? and status = 'ready' returning id`, id);
+      const rows = await all(`update feedback set status = 'doing', event_actor = 'agent', updated_at = ${NOW} where id = ? and status = 'ready' returning id`, id);
       if (rows.length) return { claimed: true, status: "doing" };
       const cur = await one("select status from feedback where id = ?", id);
       return { claimed: false, status: cur?.status ?? null };
@@ -173,7 +176,7 @@ export function d1Store(db: D1Database): Store {
       if (p.status !== undefined) { sets.push("status = ?", "duplicate_of = null"); v.push(p.status); if (p.status !== "doing") sets.push("facts_confirmed = 0"); }
       if (p.priority !== undefined) { sets.push("priority = ?"); v.push(p.priority); }
       // Existing labels plus the added ones, minus the removed ones, each once, in order.
-      sets.push(`labels = (select json_group_array(l) from (
+      sets.push("event_actor = 'owner'", `labels = (select json_group_array(l) from (
         select distinct value as l from (select value from json_each(feedback.labels) union all select value from json_each(?))
         where value not in (select value from json_each(?)) order by l))`, `updated_at = ${NOW}`);
       v.push(JSON.stringify(p.add), JSON.stringify(p.remove));
@@ -255,7 +258,7 @@ export function d1Store(db: D1Database): Store {
       if (note !== undefined) { sets.push("note = ?", "note_lc = ?"); v.push(note, lc(note)); }
       if (status !== "duplicate") sets.push("duplicate_of = null");
       if (note !== undefined || (status !== "ready" && status !== "doing")) sets.push("facts_confirmed = 0");
-      sets.push(`updated_at = ${NOW}`);
+      sets.push("event_actor = 'owner'", `updated_at = ${NOW}`);
       // The select runs first inside the batch, so it sees the status before the update.
       const [prev] = await batch([st("select status from feedback where id = ?", id), st(`update feedback set ${sets.join(", ")} where id = ?`, ...v, id)]);
       return prev.results[0]?.status ?? null;

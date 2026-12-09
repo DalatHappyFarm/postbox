@@ -28,7 +28,7 @@ export const inView = (key, status) => !viewStatus(key) || viewStatus(key).split
 /** Priority 0 urgent .. 3 low; null means not set. Keys 1-4 map to 0-3. */
 export const PRIORITIES = [{ n: 0, label: "Urgent" }, { n: 1, label: "High" }, { n: 2, label: "Normal" }, { n: 3, label: "Low" }];
 export const priorityLabel = (n) => PRIORITIES.find((p) => p.n === n)?.label || "";
-export const SORTS = [{ key: "new", label: "Newest first" }, { key: "old", label: "Oldest first" }, { key: "priority", label: "Priority, then oldest" }];
+export const SORTS = [{ key: "new", label: "Newest first" }, { key: "old", label: "Oldest first" }, { key: "priority", label: "Priority first" }];
 
 export const MAX_LABELS = 8;
 
@@ -375,3 +375,140 @@ export function thumbPath(i) {
 
 /** "+N" badge for the images beyond the one shown; empty for zero or one image. */
 export const moreBadge = (i) => (i.attachment_count > 1 ? `+${i.attachment_count - 1}` : "");
+
+/* ---------- list counters, times, and the thread of a letter ---------- */
+
+/** The five status counters on top of the list; the other statuses live in the More menu. */
+export const COUNTERS = [{ key: "open", label: "Open" }, { key: "new", label: "Unread" }, { key: "ready", label: "Ready" }, { key: "doing", label: "In progress" }, { key: "done", label: "Done" }];
+/** The status view as a word for "50 of 91 open letters". */
+export const VIEW_WORD = { open: "open ", new: "unread ", ready: "ready ", doing: "in progress ", done: "done ", wont_fix: "won't fix ", duplicate: "duplicate ", all: "" };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const clock = (d) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+/** Calendar days between `iso` and `now` in local time; 0 is today (a time in the future counts as today). */
+const daysAgo = (iso, now) => Math.max(0, Math.round((dayStart(now) - dayStart(new Date(iso).getTime())) / 86_400_000));
+const shortDate = (d, now) => `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`}`;
+/** "09:20" today, "Yesterday 09:20", else a short date; `day` writes "Today 09:20". The full date goes in the title attribute. */
+export function fmtTime(iso, now = Date.now(), day = false) {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
+  const d = new Date(iso), n = daysAgo(iso, now);
+  return n === 0 ? (day ? `Today ${clock(d)}` : clock(d)) : n === 1 ? `Yesterday ${clock(d)}` : shortDate(d, now);
+}
+/** Time of a list row: the clock today, "Yesterday", the weekday within a week, else a short date. */
+export function rowTime(iso, now = Date.now()) {
+  if (!iso || Number.isNaN(new Date(iso).getTime())) return "";
+  const d = new Date(iso), n = daysAgo(iso, now);
+  return n === 0 ? clock(d) : n === 1 ? "Yesterday" : n < 7 ? WEEKDAYS[d.getDay()] : shortDate(d, now);
+}
+export const fullTime = (iso) => (iso && !Number.isNaN(new Date(iso).getTime()) ? new Date(iso).toLocaleString() : "");
+/** "at 10:02", "yesterday at 10:02", "on 5 Dec" for a sentence. */
+const atText = (iso, now) => { const n = daysAgo(iso, now), d = new Date(iso); return n === 0 ? `at ${clock(d)}` : n === 1 ? `yesterday at ${clock(d)}` : `on ${shortDate(d, now)}`; };
+const spanText = (ms) => { const m = Math.max(1, Math.floor(ms / 60_000)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`; };
+
+const FACTS_LINE = { yes: "Facts confirmed: the agent may use them as written", no: "Facts not confirmed: the agent writes [to confirm] in their place" };
+const OWNER_LINE = { new: "You moved it back to Unread", ready: "You sent it as Ready", doing: "You marked it In progress", done: "You marked it Done", wont_fix: "You marked it Won't fix" };
+const AGENT_LINE = { doing: "Agent picked it up", ready: "Agent handed it back", done: "Agent marked it Done" };
+
+/** Events for a letter whose server sends none: what the current fields say happened, in the order it usually did. Times are unknown. */
+function legacyEvents(i) {
+  const ev = [], s = i.status, an = i.agent_note || null, note = i.note || null;
+  const add = (actor, e) => ev.push({ actor, at: null, status: null, note: null, agent_note: null, facts: null, ...e });
+  const decided = ["ready", "doing", "done"].includes(s);
+  if (s === "wont_fix" || s === "duplicate" || (s === "done" && !an)) add("owner", { status: s, note });
+  else if (note || decided) add("owner", { status: decided ? "ready" : null, note, facts: i.facts_confirmed === true });
+  if (s === "doing" || (s === "done" && an)) add("agent", { status: "doing" });
+  if (an) add("agent", { agent_note: an, status: s === "done" ? "done" : null });
+  return ev;
+}
+
+/** @typedef {{ kind: string, text: string, icon?: string, title?: string, who?: string, label?: string, time?: string, foot?: { ok: boolean, icon: string, text: string } | null }} ThreadItem */
+
+/**
+ * The thread of a letter as items for the dashboard: {kind: "event", icon, text, title}, {kind: "msg", who: "you" | "agent", label, text, time, title, foot},
+ * {kind: "empty", title, text}. Uses `letter.events` (oldest first) when the server sends them, else the current fields.
+ * @returns {ThreadItem[]}
+ */
+export function threadItems(i, now = Date.now()) {
+  const stamp = (iso) => ({ time: fmtTime(iso, now), title: fullTime(iso) });
+  const event = (icon, text, iso) => ({ kind: "event", icon, text: iso ? `${text} · ${fmtTime(iso, now)}` : text, title: fullTime(iso) });
+  const out = [{ kind: "event", icon: "mail", text: `${i.source === "web" ? "Added by hand" : "Letter from a tester"}${i.created_at ? ` · ${fmtTime(i.created_at, now, true)}` : ""}`, title: fullTime(i.created_at) }];
+  const events = Array.isArray(i.events) && i.events.length ? i.events : legacyEvents(i);
+  let cur = "new", last = null, you = false;
+  for (const e of events) {
+    const eff = e.status ?? cur, note = typeof e.note === "string" ? e.note : null, owner = e.actor === "owner";
+    if (owner && note) {
+      you = true;
+      const foot = eff === "ready" ? (e.facts === true ? { ok: true, icon: "check", text: FACTS_LINE.yes } : { ok: false, icon: "flag", text: FACTS_LINE.no }) : null;
+      out.push({ kind: "msg", who: "you", label: e.status ? STATUS_LABEL[e.status] || "" : "", text: note, ...stamp(e.at), foot });
+    } else if (owner && e.status) {
+      you = true;
+      out.push(event("user", e.status === "duplicate" ? `You marked it a duplicate${i.status === "duplicate" && i.duplicate_of ? ` of #${i.duplicate_of}` : ""}` : OWNER_LINE[e.status] || `You set it to ${STATUS_LABEL[e.status]}`, e.at));
+    } else if (owner && note === "") {
+      out.push(event("user", "You cleared the decision", e.at));
+    } else if (owner && e.facts === true && eff === "ready") {
+      out.push(event("check", "You confirmed the facts", e.at));
+    } else if (!owner && e.agent_note) {
+      out.push({ kind: "msg", who: "agent", label: "", text: e.agent_note, ...stamp(e.at), foot: e.status === "done" ? { ok: true, icon: "check", text: "Marked Done by the agent" } : null });
+      if (e.status && e.status !== "done") out.push(event("bot", AGENT_LINE[e.status] || `Agent set it to ${STATUS_LABEL[e.status]}`, e.at));
+    } else if (!owner && e.status) {
+      out.push(event("bot", AGENT_LINE[e.status] || `Agent set it to ${STATUS_LABEL[e.status]}`, e.at));
+    }
+    if (e.status) cur = e.status;
+    if (e.at) last = e.at;
+  }
+  if (i.status === "ready") out.push(event("pause", "Waiting for the agent to pick it up"));
+  if (i.status === "doing") { const since = last || i.updated_at || i.created_at; out.push(event("clock", since ? `In progress for ${spanText(Math.max(0, now - new Date(since).getTime()))}` : "In progress")); }
+  if (i.status === "new" && !you) out.push({ kind: "empty", title: "No decision yet", text: "Write what the agent should do, then send it as Ready." });
+  return out;
+}
+
+/** The composer's one line when a letter is closed ("Done at 10:02."); "" while it is still open. */
+export function closedText(i, now = Date.now()) {
+  const word = { done: "Done", wont_fix: "Won't fix", duplicate: i.duplicate_of ? `Duplicate of #${i.duplicate_of}` : "Duplicate" }[i.status];
+  if (!word) return "";
+  const evs = Array.isArray(i.events) ? i.events : [];
+  const when = [...evs].reverse().find((e) => e.status)?.at || i.updated_at;
+  return `${word}${when ? ` ${atText(when, now)}` : ""}.`;
+}
+
+/** What the Agent data tab holds, as counts: the tab badge is marks + steps + errors, and turns red when there are errors. */
+export function agentCounts(i) {
+  const logs = i.logs || [], failed = logs.filter((l) => l.kind === "request").length, marks = i.marks?.length || 0, steps = i.trail?.length || 0;
+  return { marks, steps, failed, errors: logs.length - failed, bad: logs.length, total: marks + steps + logs.length };
+}
+/** The pieces of "2 marks · 2 steps · 1 failed request" for the button under the letter; the red ones are {err: true}. */
+export function agentSummary(i) {
+  const c = agentCounts(i), n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  return [c.marks && { text: n(c.marks, "mark", "marks") }, c.steps && { text: n(c.steps, "step", "steps") },
+    c.failed && { text: n(c.failed, "failed request", "failed requests"), err: true }, c.errors && { text: n(c.errors, "page error", "page errors"), err: true }].filter(Boolean);
+}
+
+/** "Browser", "OS", "Viewport" ... rows for Device and build. A web letter's device holds the browser and "1440x683 @2x"; the viewport is split out. */
+export function deviceRows(i) {
+  const rows = [], add = (k, v) => v && rows.push({ k, v });
+  add("Build", buildLabel(i));
+  const web = i.platform === "web", m = web ? /^(.*?)(?: · (\d+)x(\d+)(?: @([\d.]+)x)?)?$/.exec(i.device || "") : null;
+  add(web ? "Browser" : "Device", m ? m[1] : i.device);
+  add("OS", /^\d/.test(i.os || "") && (i.platform === "ios" || i.platform === "android") ? `${i.platform === "ios" ? "iOS" : "Android"} ${i.os}` : i.os);
+  if (m?.[2]) add("Viewport", `${m[2]} × ${m[3]}${m[4] ? ` · dpr ${m[4]}` : ""}`);
+  add("Locale", i.locale);
+  return rows;
+}
+
+/** A mark's size and place, and its computed style, as two plain strings for the sub line. */
+export function markDetail(m) {
+  const box = m.rect ? `${m.rect.w} × ${m.rect.h} at ${m.rect.x}, ${m.rect.y}` : "";
+  return { box, style: m.style ? String(m.style).split("; ").join(" · ") : "" };
+}
+
+/** The brief split into lines; `head` marks the owner's own headings (outside a code fence, since a tester's text sits inside fences). */
+export function briefLines(text) {
+  let fence = "";
+  return String(text).split("\n").map((t) => {
+    if (fence) { if (t === fence) fence = ""; return { text: t, head: false }; }
+    if (/^`{3,}$/.test(t)) { fence = t; return { text: t, head: false }; }
+    return { text: t, head: /^#{1,2} /.test(t) };
+  });
+}

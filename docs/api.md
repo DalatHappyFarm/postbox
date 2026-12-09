@@ -51,7 +51,7 @@ There are three kinds of token:
 
 - `GET /api/feedback`: filters `project`, `status` (comma list, `new,ready`), `kind`, `screen`, `build`, `priority` (`0`-`3` or `none`), `label`, `source` (`app|web`), `q` (case-insensitive search in the text, the decision and the agent's note); `sort` is `new` (default), `old` or `priority` (priority, then oldest); `limit` (max 200) and `cursor`.
   The first page (no `cursor`) also carries `counts`: `{status: {new, ready, doing, done, wont_fix, duplicate}, screen: [{screen, n}]}` with the top 20 screens, computed for the same `project`, `kind` and `q` but not the other filters, in two grouped queries.
-- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `facts_confirmed`, `attachments` and `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one).
+- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `facts_confirmed`, `attachments`, `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one) and `events` (the thread of the letter, see [Events](#events)).
   Every letter, in the list too, carries `facts_confirmed` (a boolean, `false` by default): see [Facts confirmation](#facts-confirmation).
 - `PATCH /api/feedback/:id`: any of `status`, `note` (the owner's decision for the agent), `agent_note` (the agent's own note: progress, or what it changed and how it checked; the CLI writes it), `priority` (0 urgent, 1 high, 2 normal, 3 low, `null` unset), `labels` (at most 8 of 1-32 characters `a-z0-9-`), `duplicate_of` (id in the same project; sets status `duplicate`; `null` clears it).
   Leaving the `duplicate` status drops the pointer.
@@ -84,6 +84,35 @@ Either the agent uses the facts as written, or it writes `[to confirm]` in their
 - The agent token can never set it: a body with `facts_confirmed` answers 403.
 - `{"facts_confirmed": false}` alone takes the confirmation back.
 - Telegram: the bot's answer to a decision has a button "Ready - facts are right", see [Telegram](telegram.md).
+
+### Events
+
+`events` in `GET /api/feedback/:id` is the thread of a letter: what changed, when, and who changed it.
+It is an array, oldest first, with at most the 200 most recent events.
+The list `GET /api/feedback` does not return it.
+
+```json
+{ "id": 7, "at": "2026-12-09T09:20:00.000Z", "actor": "owner", "status": "ready", "note": "Show the address", "agent_note": null, "facts": true }
+```
+
+- `actor` is `owner` or `agent`.
+- `status` is the new status, only when this write set a different one. Otherwise it is `null`.
+- `note` and `agent_note` are the new text, only when it changed. A cleared text gives `""`. A text that did not change gives `null`.
+- `facts` is the new value of `facts_confirmed`, only when an owner's write leaves the letter Ready and sets the flag or changes it. Otherwise it is `null`.
+- A write adds one event per letter, and only when the status, `note` or `agent_note` really changed, or when `facts` applies.
+  A write that changes only `priority`, `labels` or the duplicate pointer adds nothing.
+  Setting the status `duplicate` is a status change, so it adds one.
+- These writes add events:
+  - `PATCH /api/feedback/:id`: the actor is `agent` for the agent token, otherwise `owner`.
+  - `POST /api/feedback/:id/claim`: actor `agent`, status `doing`.
+  - `POST /api/feedback/bulk` with a `status`: actor `owner`, for each letter whose status changed.
+  - A decision from Telegram: actor `owner`.
+- The database writes the event in the same statement as the change, so a failed write leaves no event.
+  A new letter has no event: use its `created_at`.
+- Deleting a letter, or the daily clean-up of old closed letters, deletes its events.
+- The migration `0017_letter_events.sql` (D1: `0005_letter_events.sql`) backfills the letters that exist.
+  A letter with a decision gets one `owner` event, and a letter with an agent's note gets one `agent` event after it.
+  Both have `at` set to the `updated_at` of the letter.
 
 ### Statuses
 

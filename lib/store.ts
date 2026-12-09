@@ -26,8 +26,9 @@ export type Counts = { status: { status: string; n: number }[]; screen: { screen
 /**
  * `undefined` leaves a field alone. `dup` is the letter it duplicates, or null to clear the pointer. `from`: change the letter only while it has this status.
  * `facts` sets facts_confirmed. Left alone, it is still cleared by a status other than ready and doing, and by a changed `note`.
+ * `actor` is who writes: the database adds one event to the letter's thread when the status, `note` or `agent_note` really changes (see db/migrations/0017).
  */
-export type LetterPatch = { status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null; from?: string; facts?: boolean };
+export type LetterPatch = { actor: "owner" | "agent"; status: string | null; note?: string | null; agent_note?: string | null; priority?: number | null; labels?: string[]; dup?: number | null; from?: string; facts?: boolean };
 export type BulkPatch = { status?: string; priority?: number | null; add: string[]; remove: string[] };
 
 export type Store = {
@@ -50,15 +51,15 @@ export type Store = {
   deleteLetter(id: number): Promise<void>;
   /** One page of letters (`limit` rows as given) and, when asked, the facet counts of the same project, kind and search. */
   list(q: ListQuery, withCounts: boolean): Promise<{ rows: Row[]; counts: Counts | null }>;
-  /** The full letter with marks, logs, trail, attachments and its duplicates; null when it does not exist. */
+  /** The full letter with marks, logs, trail, attachments, its duplicates and its `events` (the thread, oldest first, the last 200); null when it does not exist. */
   letter(id: number): Promise<Row | null>;
   /** What the duplicate rules need: the letter, the one it would point at, and whether others already point at the letter. */
   duplicateCheck(id: number, target: number): Promise<{ me: Row | null; target: Row | null; meHasDups: boolean }>;
   /** False when the letter does not exist (or, with `p.from`, has another status). Throws DbInvalid when a check refuses the value. */
   patch(id: number, p: LetterPatch): Promise<boolean>;
-  /** Ready to In progress in one statement; `status` is the current status when it was not claimed (null: no such letter). */
+  /** Ready to In progress in one statement (an agent event); `status` is the current status when it was not claimed (null: no such letter). */
   claim(id: number): Promise<{ claimed: boolean; status: string | null }>;
-  /** Updates every id or none; returns how many rows changed (less than ids.length means some do not exist). Throws DbInvalid for too many labels. */
+  /** Updates every id or none (an owner event per letter whose status changes); returns how many rows changed (less than ids.length means some do not exist). Throws DbInvalid for too many labels. */
   bulk(ids: number[], p: BulkPatch): Promise<number>;
   /** Deletes every id or none (n is 0 then). `freed` duplicates go back to new; `keys` are the R2 objects of the deleted letters. */
   deleteLetters(ids: number[]): Promise<{ n: number; freed: number; keys: string[] }>;
@@ -85,7 +86,7 @@ export type Store = {
   /** Takes the notification slot of a mailbox when none was taken in the last `quietMs`. */
   claimNotify(projectId: number, quietMs: number): Promise<boolean>;
   unreadCount(projectId: number): Promise<number>;
-  /** Status (and the decision, when given) in one statement; returns the status before, or null when the letter is gone. A decision (`note`) or a status other than ready and doing clears facts_confirmed. */
+  /** An owner decision: status (and the note, when given) in one statement; returns the status before, or null when the letter is gone. A decision (`note`) or a status other than ready and doing clears facts_confirmed. */
   setStatus(id: number, status: string, note?: string): Promise<string | null>;
   /** The oldest unread letter with the number of unread letters, or null. */
   nextUnread(): Promise<Row | null>;
