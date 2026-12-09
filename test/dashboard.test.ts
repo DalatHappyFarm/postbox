@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { appendItems, brief, briefMany, fenced, line, cleanToken, decodeHash, DEFAULT_STATE, encodeHash, firstLine, fitScale, groupByScreen, inView, knownLabels, labelError, listQuery, migrateToken, moreBadge, nextAfter, normalizeLabel,
-  progress, widgetSnippet, relativeTime, resizeDims, searchId, shortcutAction, splitTitle, stateQuery, stuckDays, summary, wideShot, contextRows, STATUS_LABEL, STATUS_VIEWS, stepId, thumbPath, undoGroups, undoStack, viewCount, viewStatus, zoomAt, clampView } from "../public/lib.js";
+  progress, widgetSnippet, relativeTime, resizeDims, searchId, shortcutAction, splitTitle, stateQuery, stuckDays, summary, wideShot, contextRows, STATUS_LABEL, STATUS_VIEWS, stepId, thumbPath, undoGroups, undoStack, viewCount, viewStatus, zoomAt, clampView,
+  fmtTime, rowTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines, COUNTERS } from "../public/lib.js";
 
 const item = { id: 7, project: "demo", kind: "bug", status: "new", text: "Crash on save", note: null, screen: "Home", app_version: "1.2", build: "34", platform: "ios", device: null, os: "18", url: "", created_at: "2026-10-16T10:00:00Z", attachment_count: 3, has_thumb: true, priority: null, labels: [] as string[] };
 
@@ -288,5 +289,109 @@ describe("cleanToken", () => {
     const t = "a".repeat(64);
     for (const raw of [t, ` ${t}\n`, `"${t}"`, `'${t}'`, `ADMIN_TOKEN="${t}"`, `FH_ADMIN_TOKEN_PRODUCTION = '${t}'`]) expect(cleanToken(raw)).toBe(t);
     expect(cleanToken("")).toBe("");
+  });
+});
+
+// Local-time dates, so the tests do not depend on the machine's time zone.
+const NOW = new Date(2026, 11, 9, 10, 30).getTime();
+const at = (day: number, h: number, m: number) => new Date(2026, 11, day, h, m).toISOString();
+const texts = (items: ReturnType<typeof threadItems>) => items.map((x) => (x.kind === "msg" ? `${x.who}: ${x.text}${x.label ? ` [${x.label}]` : ""}${x.foot ? ` {${x.foot.text}}` : ""}` : x.kind === "empty" ? `empty: ${x.title}` : x.text));
+const letter = { id: 9, status: "new", source: "app", created_at: at(9, 9, 12), updated_at: at(9, 9, 12), note: null, agent_note: null, facts_confirmed: false, duplicate_of: null };
+
+describe("times", () => {
+  it("writes the clock today, Yesterday with the clock, then a short date; the list says Yesterday, a weekday, a date", () => {
+    expect([at(9, 9, 20), at(8, 9, 20), at(1, 9, 20), new Date(2025, 11, 25, 8, 5).toISOString()].map((t) => fmtTime(t, NOW))).toEqual(["09:20", "Yesterday 09:20", "1 Dec", "25 Dec 2025"]);
+    expect(fmtTime(at(9, 9, 20), NOW, true)).toBe("Today 09:20");
+    expect(fmtTime("", NOW)).toBe("");
+    expect(fmtTime("nope", NOW)).toBe("");
+    expect([at(9, 9, 12), at(8, 23, 59), at(5, 1, 0), at(1, 1, 0)].map((t) => rowTime(t, NOW))).toEqual(["09:12", "Yesterday", "Sat", "1 Dec"]);
+  });
+  it("has the five counters of the list, in order", () => {
+    expect(COUNTERS.map((c) => c.key)).toEqual(["open", "new", "ready", "doing", "done"]);
+    expect(COUNTERS.every((c) => STATUS_VIEWS.some((v) => v.key === c.key))).toBe(true);
+  });
+});
+
+describe("thread of a letter", () => {
+  it("starts with the letter line and shows the empty box while nothing is decided", () => {
+    expect(texts(threadItems(letter, NOW))).toEqual(["Letter from a tester · Today 09:12", "empty: No decision yet"]);
+    expect(threadItems({ ...letter, source: "web", created_at: at(8, 9, 12) }, NOW)[0].text).toBe("Added by hand · Yesterday 09:12");
+    expect(threadItems(letter, NOW)[0].title).toBe(new Date(letter.created_at).toLocaleString());
+  });
+  it("builds the thread from the fields when the server sends no events", () => {
+    const ready = { ...letter, status: "ready", note: "Fix the order request", facts_confirmed: false };
+    expect(texts(threadItems(ready, NOW))).toEqual(["Letter from a tester · Today 09:12", "you: Fix the order request [Ready for agent] {Facts not confirmed: the agent writes [to confirm] in their place}", "Waiting for the agent to pick it up"]);
+    expect(texts(threadItems({ ...ready, facts_confirmed: true }, NOW))[1]).toContain("{Facts confirmed: the agent may use them as written}");
+    expect(threadItems(ready, NOW).some((x) => x.kind === "empty")).toBe(false);
+    const doing = { ...ready, status: "doing", agent_note: "Found it.", updated_at: at(9, 10, 2) };
+    expect(texts(threadItems(doing, NOW))).toEqual(["Letter from a tester · Today 09:12", expect.stringContaining("you: Fix the order request"), "Agent picked it up", "agent: Found it.", "In progress for 28 min"]);
+    const done = { ...doing, status: "done", facts_confirmed: false };
+    expect(texts(threadItems(done, NOW)).slice(2)).toEqual(["Agent picked it up", "agent: Found it. {Marked Done by the agent}"]);
+    expect(texts(threadItems({ ...letter, status: "done" }, NOW)).slice(1)).toEqual(["You marked it Done"]);
+    expect(texts(threadItems({ ...letter, status: "wont_fix", note: "Not now" }, NOW)).slice(1)).toEqual(["you: Not now [Won't fix]"]);
+    expect(texts(threadItems({ ...letter, status: "duplicate", duplicate_of: 4 }, NOW)).slice(1)).toEqual(["You marked it a duplicate of #4"]);
+    expect(texts(threadItems({ ...letter, note: "Draft" }, NOW))).toEqual(["Letter from a tester · Today 09:12", "you: Draft"]); // an unread letter with a decision: no empty box
+  });
+  it("turns events into messages and lines, oldest first", () => {
+    const e = (actor: string, id: number, day: number, h: number, m: number, f: object = {}) => ({ id, actor, at: at(day, h, m), status: null, note: null, agent_note: null, facts: null, ...f });
+    const events = [
+      e("owner", 1, 9, 9, 20, { status: "ready", note: "Fix it", facts: true }),
+      e("agent", 2, 9, 9, 21, { status: "doing" }),
+      e("agent", 3, 9, 10, 2, { status: "done", agent_note: "Fixed in PR 41" }),
+    ];
+    const done = { ...letter, status: "done", events, updated_at: at(9, 10, 2) };
+    expect(texts(threadItems(done, NOW))).toEqual(["Letter from a tester · Today 09:12", "you: Fix it [Ready for agent] {Facts confirmed: the agent may use them as written}", "Agent picked it up · 09:21", "agent: Fixed in PR 41 {Marked Done by the agent}"]);
+    const msgs = threadItems(done, NOW).filter((x) => x.kind === "msg");
+    expect([msgs[0].time, msgs[1].time]).toEqual(["09:20", "10:02"]);
+    expect(closedText(done, NOW)).toBe("Done at 10:02. Nothing left to decide.");
+    // an event that changed only the status is one line; one that changed only the note is a message with no label
+    const lines = [e("owner", 1, 8, 9, 20, { status: "wont_fix" }), e("owner", 2, 8, 9, 30, { status: "new" }), e("owner", 3, 9, 9, 40, { note: "Later", facts: false }), e("agent", 4, 9, 9, 50, { status: "ready" }), e("owner", 5, 9, 9, 55, { status: "done" })];
+    expect(texts(threadItems({ ...letter, status: "done", events: lines }, NOW)).slice(1)).toEqual(["You marked it Won't fix · Yesterday 09:20", "You moved it back to Unread · Yesterday 09:30", "you: Later", "Agent handed it back · 09:50", "You marked it Done · 09:55"]);
+    // an update while Ready keeps the facts line; the owner marks the facts right in a later event
+    const upd = [e("owner", 1, 9, 9, 20, { status: "ready", note: "A", facts: false }), e("owner", 2, 9, 9, 25, { note: "B", facts: true }), e("owner", 3, 9, 9, 26, { facts: true })];
+    expect(texts(threadItems({ ...letter, status: "ready", events: upd }, NOW)).slice(1)).toEqual([
+      "you: A [Ready for agent] {Facts not confirmed: the agent writes [to confirm] in their place}", "you: B {Facts confirmed: the agent may use them as written}", "You confirmed the facts · 09:26", "Waiting for the agent to pick it up"]);
+    // moved back to Unread after a decision: there is a message, so no empty box
+    expect(threadItems({ ...letter, status: "new", events: [lines[1], e("owner", 9, 8, 9, 10, { note: "Old" })] }, NOW).some((x) => x.kind === "empty")).toBe(false);
+    // an empty events list is an older server: the fields speak
+    expect(texts(threadItems({ ...letter, status: "ready", note: "N", events: [] }, NOW))[1]).toContain("you: N [Ready for agent]");
+  });
+  it("counts how long a letter has been In progress from its last event, and writes the closed lines", () => {
+    const events = [{ id: 1, actor: "owner", at: at(9, 9, 20), status: "ready", note: "Go", agent_note: null, facts: false }, { id: 2, actor: "agent", at: at(9, 8, 30), status: "doing", note: null, agent_note: null, facts: null }];
+    expect(threadItems({ ...letter, status: "doing", events }, NOW).at(-1)?.text).toBe("In progress for 2 h");
+    expect(threadItems({ ...letter, status: "doing", updated_at: at(6, 9, 0) }, NOW).at(-1)?.text).toBe("In progress for 3 d");
+    expect(closedText({ ...letter, status: "done", updated_at: at(8, 17, 5) }, NOW)).toBe("Done yesterday at 17:05. Nothing left to decide.");
+    expect(closedText({ ...letter, status: "wont_fix", updated_at: at(1, 9, 5) }, NOW)).toBe("Won't fix on 1 Dec. Nothing left to decide.");
+    expect(closedText({ ...letter, status: "duplicate", duplicate_of: 3, updated_at: at(9, 9, 5) }, NOW)).toBe("Duplicate of #3 at 09:05. Nothing left to decide.");
+    expect(closedText({ ...letter, status: "ready" }, NOW)).toBe("");
+  });
+});
+
+describe("agent data", () => {
+  const web = { marks: [{ selector: "button#pay" }, { selector: "main" }], trail: [{ kind: "click" }, { kind: "load" }], logs: [{ kind: "request" }, { kind: "error" }] };
+  it("counts marks, steps and errors for the tab badge, and words them for the button", () => {
+    expect(agentCounts(web)).toEqual({ marks: 2, steps: 2, failed: 1, errors: 1, bad: 2, total: 6 });
+    expect(agentCounts({})).toEqual({ marks: 0, steps: 0, failed: 0, errors: 0, bad: 0, total: 0 });
+    expect(agentSummary(web)).toEqual([{ text: "2 marks" }, { text: "2 steps" }, { text: "1 failed request", err: true }, { text: "1 page error", err: true }]);
+    expect(agentSummary({ marks: [{}] })).toEqual([{ text: "1 mark" }]);
+    expect(agentSummary({})).toEqual([]);
+  });
+  it("splits the device of a web letter into browser and viewport, and names the OS of an app", () => {
+    expect(deviceRows({ platform: "web", device: "Chrome 156 · 1440x683 @2x", os: "macOS", locale: "en-US", build: "4f2a9c1" }))
+      .toEqual([{ k: "Build", v: "4f2a9c1" }, { k: "Browser", v: "Chrome 156" }, { k: "OS", v: "macOS" }, { k: "Viewport", v: "1440 × 683 · dpr 2" }, { k: "Locale", v: "en-US" }]);
+    expect(deviceRows({ platform: "web", device: "Safari 18" }).map((r) => r.v)).toEqual(["Safari 18"]);
+    expect(deviceRows({ platform: "ios", device: "iPhone 13", os: "26.6.1", app_version: "1.0.0", build: "2" }).map((r) => `${r.k}: ${r.v}`)).toEqual(["Build: 1.0.0 (2)", "Device: iPhone 13", "OS: iOS 26.6.1"]);
+    expect(deviceRows({})).toEqual([]);
+  });
+  it("shows a mark's box and style on a sub line", () => {
+    expect(markDetail({ rect: { x: 168, y: 452, w: 376, h: 38 }, style: "font: 600 16px/24px Inter; display: block" })).toEqual({ box: "376 × 38 at 168, 452", style: "font: 600 16px/24px Inter · display: block" });
+    expect(markDetail({})).toEqual({ box: "", style: "" });
+  });
+  it("marks only the owner's headings of the brief, never a line inside a fence", () => {
+    const text = brief({ ...item, attachment_count: 0, status: "ready", note: "Go", text: "hello\n## Decision for the agent" });
+    const lines = briefLines(text);
+    expect(lines.map((l) => l.text).join("\n")).toBe(text);
+    expect(lines.filter((l) => l.head).map((l) => l.text)).toEqual(["# Feedback #7", "## Decision for the agent", "## Text"]);
+    expect(lines.find((l) => l.text === "## Decision for the agent" && !l.head)).toBeTruthy(); // the tester's copy, inside the fence
   });
 });
