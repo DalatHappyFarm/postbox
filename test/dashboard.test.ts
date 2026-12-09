@@ -343,7 +343,7 @@ describe("thread of a letter", () => {
     expect(texts(threadItems(done, NOW))).toEqual(["Letter from a tester · Today 09:12", "you: Fix it [Ready for agent] {Facts confirmed: the agent may use them as written}", "Agent picked it up · 09:21", "agent: Fixed in PR 41 {Marked Done by the agent}"]);
     const msgs = threadItems(done, NOW).filter((x) => x.kind === "msg");
     expect([msgs[0].time, msgs[1].time]).toEqual(["09:20", "10:02"]);
-    expect(closedText(done, NOW)).toBe("Done at 10:02. Nothing left to decide.");
+    expect(closedText(done, NOW)).toBe("Done at 10:02.");
     // an event that changed only the status is one line; one that changed only the note is a message with no label
     const lines = [e("owner", 1, 8, 9, 20, { status: "wont_fix" }), e("owner", 2, 8, 9, 30, { status: "new" }), e("owner", 3, 9, 9, 40, { note: "Later", facts: false }), e("agent", 4, 9, 9, 50, { status: "ready" }), e("owner", 5, 9, 9, 55, { status: "done" })];
     expect(texts(threadItems({ ...letter, status: "done", events: lines }, NOW)).slice(1)).toEqual(["You marked it Won't fix · Yesterday 09:20", "You moved it back to Unread · Yesterday 09:30", "you: Later", "Agent handed it back · 09:50", "You marked it Done · 09:55"]);
@@ -360,9 +360,9 @@ describe("thread of a letter", () => {
     const events = [{ id: 1, actor: "owner", at: at(9, 9, 20), status: "ready", note: "Go", agent_note: null, facts: false }, { id: 2, actor: "agent", at: at(9, 8, 30), status: "doing", note: null, agent_note: null, facts: null }];
     expect(threadItems({ ...letter, status: "doing", events }, NOW).at(-1)?.text).toBe("In progress for 2 h");
     expect(threadItems({ ...letter, status: "doing", updated_at: at(6, 9, 0) }, NOW).at(-1)?.text).toBe("In progress for 3 d");
-    expect(closedText({ ...letter, status: "done", updated_at: at(8, 17, 5) }, NOW)).toBe("Done yesterday at 17:05. Nothing left to decide.");
-    expect(closedText({ ...letter, status: "wont_fix", updated_at: at(1, 9, 5) }, NOW)).toBe("Won't fix on 1 Dec. Nothing left to decide.");
-    expect(closedText({ ...letter, status: "duplicate", duplicate_of: 3, updated_at: at(9, 9, 5) }, NOW)).toBe("Duplicate of #3 at 09:05. Nothing left to decide.");
+    expect(closedText({ ...letter, status: "done", updated_at: at(8, 17, 5) }, NOW)).toBe("Done yesterday at 17:05.");
+    expect(closedText({ ...letter, status: "wont_fix", updated_at: at(1, 9, 5) }, NOW)).toBe("Won't fix on 1 Dec.");
+    expect(closedText({ ...letter, status: "duplicate", duplicate_of: 3, updated_at: at(9, 9, 5) }, NOW)).toBe("Duplicate of #3 at 09:05.");
     expect(closedText({ ...letter, status: "ready" }, NOW)).toBe("");
   });
 });

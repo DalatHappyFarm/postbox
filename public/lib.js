@@ -464,13 +464,13 @@ export function threadItems(i, now = Date.now()) {
   return out;
 }
 
-/** The composer's one line when a letter is closed ("Done at 10:02. Nothing left to decide."); "" while it is still open. */
+/** The composer's one line when a letter is closed ("Done at 10:02."); "" while it is still open. */
 export function closedText(i, now = Date.now()) {
   const word = { done: "Done", wont_fix: "Won't fix", duplicate: i.duplicate_of ? `Duplicate of #${i.duplicate_of}` : "Duplicate" }[i.status];
   if (!word) return "";
   const evs = Array.isArray(i.events) ? i.events : [];
   const when = [...evs].reverse().find((e) => e.status)?.at || i.updated_at;
-  return `${word}${when ? ` ${atText(when, now)}` : ""}. Nothing left to decide.`;
+  return `${word}${when ? ` ${atText(when, now)}` : ""}.`;
 }
 
 /** What the Agent data tab holds, as counts: the tab badge is marks + steps + errors, and turns red when there are errors. */
