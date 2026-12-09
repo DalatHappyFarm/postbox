@@ -22,9 +22,13 @@ cd packages/cli && pnpm link --global
 A coding agent logs in with the `AGENT_TOKEN`, which can only read, claim and report on letters, see the [agent guide](https://github.com/DalatHappyFarm/postbox/blob/main/docs/agent-guide.md#the-agent-token).
 
 Config comes from `POSTBOX_URL` and `POSTBOX_TOKEN`, or from `~/.config/postbox/config.json` (written by `postbox login` with mode 600).
+Set `POSTBOX_URL` and `POSTBOX_TOKEN` together.
+The token saved by `postbox login` goes only to the URL saved with it, so `POSTBOX_URL` alone fails with exit code 1 and sends nothing.
+`POSTBOX_TOKEN` alone is sent to the URL saved by `postbox login`.
 A config from the old `~/.config/fh/config.json` is copied once and the old file is kept.
 
 ```sh
+postbox --help                        # the usage; also -h, exit code 0
 postbox project add my-app "My App"   # prints the public key (pbk_...) for the app
 postbox project snippet my-site       # the <script> tag that puts the web widget on a site
 postbox project origins my-site https://shop.com "https://*.shop.com" "http://localhost:*"   # only these websites may send with the key; no origins prints the list, --any clears it

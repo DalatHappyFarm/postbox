@@ -14,7 +14,7 @@ Allowed origins shipped first (2026-11-12, migration `0005_allowed_origins.sql`)
 
 ## 1. Install
 
-- `<script src="https://<postbox>/widget.js" data-key="pbk_..." async></script>`, printed by `postbox project snippet <slug>` and copied from an empty mailbox in the dashboard.
+- `<script src="https://<postbox>/widget.js" data-key="pbk_..." referrerpolicy="no-referrer" async></script>`, printed by `postbox project snippet <slug>` and copied from an empty mailbox in the dashboard. `referrerpolicy="no-referrer"` makes the request that loads the script carry no `Referer` either, whatever policy the page has.
 - Served by the Postbox deployment itself from `public/`, so a redeploy updates every site; no npm package, no build step, works on static sites, WordPress and frameworks alike.
 - `widget.js` is a tiny classic loader (works with or without `type="module"`, and when the tag is added late); it queues `Postbox.open()` calls and imports `widget/app.js`, which imports `widget/lib.js`; the screenshot library `widget/snap.js` is imported only when the panel first opens.
 - `_headers` gives `/widget.js` and `/widget/*` `Access-Control-Allow-Origin: *` (module imports are CORS requests) and `Cross-Origin-Resource-Policy: cross-origin` (pages with COEP).

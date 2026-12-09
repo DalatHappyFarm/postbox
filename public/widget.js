@@ -1,5 +1,5 @@
 /* Postbox web widget loader. Works as a classic or a module script:
-   <script src="https://<your-postbox>/widget.js" data-key="pbk_..." async></script>
+   <script src="https://<your-postbox>/widget.js" data-key="pbk_..." referrerpolicy="no-referrer" async></script>
    Calls to Postbox.open() before the widget has loaded are queued. */
 (() => {
   if (window.Postbox) return;

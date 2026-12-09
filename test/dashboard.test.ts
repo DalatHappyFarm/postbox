@@ -249,7 +249,7 @@ describe("dashboard helpers", () => {
 
   it("writes one document for several letters, a single brief for one", () => {
     expect(briefMany([item])).toBe(brief(item));
-    expect(widgetSnippet("https://postbox.example", "pbk_1")).toBe('<script src="https://postbox.example/widget.js" data-key="pbk_1" async></script>');
+    expect(widgetSnippet("https://postbox.example", "pbk_1")).toBe('<script src="https://postbox.example/widget.js" data-key="pbk_1" referrerpolicy="no-referrer" async></script>');
     expect(brief({ ...item, app_version: null, build: "e2e-1", platform: "web", locale: "vi-VN", url: "https://shop.vn/x", attachment_count: 0 }).split("\n").slice(8, 13))
       .toEqual(["- build: `e2e-1`", "- platform: `web`", "- os: `18`", "- locale: `vi-VN`", "- url: `https://shop.vn/x`"]);
     const two = briefMany([item, { ...item, id: 8, text: "Typo" }]);

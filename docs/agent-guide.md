@@ -97,6 +97,9 @@ postbox note <id> "..."
 ```
 
 Configuration: `POSTBOX_URL` and `POSTBOX_TOKEN` (the agent token), or `postbox login <url> <token>`.
+Set `POSTBOX_URL` and `POSTBOX_TOKEN` together.
+The token saved by `postbox login` goes only to the URL saved with it, so `POSTBOX_URL` alone fails with exit code 1 and sends nothing.
+`postbox --help` (or `-h`) prints the usage and ends with exit code 0.
 `postbox add`, `project`, `telegram` and `device` need the admin token.
 
 `postbox add` checks client-side that every photo is a JPEG or PNG within the server limits (`GET /api/limits`) before uploading.
@@ -108,7 +111,7 @@ A command ends with an exit code, and a failure also prints one line on stderr:
 | Code | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | A failure: the server said no (`404 not found`, `401 unauthorized`, `403 forbidden for the agent token: this command needs the admin token`), the CLI is not configured, a photo that is not accepted. |
+| 1 | A failure: the server said no (`404 not found`, `401 unauthorized`, `403 forbidden for the agent token: this command needs the admin token`), the CLI is not configured (or `POSTBOX_URL` is set without `POSTBOX_TOKEN`), a photo that is not accepted. |
 | 2 | A usage error: an unknown command or option, a missing argument or required flag, a status that is not allowed. The line is the usage text, or the one problem. |
 | 3 | A claim that is refused: `#42 is not ready (status: doing); only the owner sets Ready` (the letter is not Ready, or another agent was first). Nothing changed: take the next letter, do not retry this one. |
 

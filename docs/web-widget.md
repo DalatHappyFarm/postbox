@@ -11,10 +11,13 @@ The tester can add images by paste, drop or picker, and the page's context goes 
 ## Install
 
 ```html
-<script src="https://<your-postbox>/widget.js" data-key="pbk_..." async></script>
+<script src="https://<your-postbox>/widget.js" data-key="pbk_..." referrerpolicy="no-referrer" async></script>
 ```
 
 `postbox project snippet <slug>` prints this tag for a mailbox, and an empty mailbox in the dashboard offers "Copy website snippet".
+Keep `referrerpolicy="no-referrer"` on the tag.
+A page with a loose referrer policy (`unsafe-url`, for example) would otherwise send its full address, query string included, in the `Referer` header of the request that loads the script.
+The widget sets the same policy on its own requests.
 The widget is served by your own Postbox, so a redeploy updates it on every site.
 It needs no build step, npm package or framework on the site.
 

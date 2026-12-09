@@ -272,7 +272,7 @@ export function zoomAt(v, factor, cx, cy, min, max = 8) {
 }
 
 /** The tag a website pastes into its <head> to show the feedback widget (served by this Postbox). */
-export const widgetSnippet = (origin, key) => `<script src="${origin}/widget.js" data-key="${key}" async></script>`;
+export const widgetSnippet = (origin, key) => `<script src="${origin}/widget.js" data-key="${key}" referrerpolicy="no-referrer" async></script>`;
 
 /** "1.2 (34)" with both, otherwise whichever is set (web letters often have only a build). Same rule as the CLI brief. */
 export const buildLabel = (i) => (i.app_version && i.build ? `${i.app_version} (${i.build})` : i.app_version || i.build || "");
