@@ -7,9 +7,10 @@ A mailbox keeps all of them in one JSON document.
 
 You edit the document in the dashboard, through the API, with the CLI, or as code, see [Edit settings](#edit-settings).
 The server stores and checks every setting.
-The allowed origins and the rate limits already change what the server does, and `GET /api/config` already serves the parts that the widget reads.
+The allowed origins, the rate limits, the privacy settings and the diagnostics already change what Postbox does.
+`GET /api/config` already serves the parts that the widget reads.
 The notify channels and the quiet spell work now, see [Notifications](notifications.md).
-The other settings take effect as the features that read them ship: the form fields, the retention days and the diagnostics.
+The other settings take effect as the features that read them ship: the form fields.
 
 ## The three layers
 
@@ -163,13 +164,62 @@ The server uses the lower of the mailbox value and the instance value.
 | `closedLetterRetentionDays` | 180 | 30 to 730. The age at which Postbox deletes a closed letter |
 | `notice` | `null` | At most 1000 characters. The text that tells the reporter what goes with the letter |
 
+### Mask selectors
+
+The widget covers each element that matches a selector with a grey box in the screenshot.
+It also sends no text of these elements, or of anything inside them, in a mark or in a step.
+The selectors come on top of the fixed list: password fields, card fields (`autocomplete="cc-..."`) and everything inside `data-postbox-mask`.
+The fixed list stays on whatever you set.
+A selector of the mailbox never takes a fixed selector away.
+
+The widget reads the selectors from `GET /api/config` when the page loads.
+Until the answer comes, only the fixed list applies, and the widget sends no text of the elements that the tester clicks.
+If the call fails, the widget takes no screenshot and sends no text of an element.
+It tries the call again when the tester opens the panel or sends the letter.
+The widget skips a selector that the browser cannot read, and the other selectors still apply.
+A selector finds the elements of the page, not the elements inside the shadow root of a component.
+
+### Retention
+
+Each mailbox keeps images and closed letters for its own number of days.
+Postbox deletes the images of a letter `imageRetentionDays` days after the letter came in, whatever its status.
+The letter stays, and a brief shows the images as gone.
+Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, `closedLetterRetentionDays` days after its last change.
+A mailbox that has no valid value uses 90 and 180 days.
+Postbox checks when a tester sends a letter, at most 200 letters of each kind per check, see [Self-hosting](self-hosting.md#image-retention).
+A new value counts for the old letters too, from the next check.
+
+### Notice
+
+The panel shows the `notice` as plain text under the first-open text, and under the "Sent along" line of the form.
+Line breaks stay.
+The first-open text names the `imageRetentionDays` of the mailbox.
+
 ## Diagnostics
 
 `console` and `network` each have `enabled` (default `true`) and `max` (default 20, from 0 to 50).
-`console` is the number of error and warning entries.
-`network` is the number of failed requests.
-A network entry has the method, the path, the status, the duration and the request id.
-Postbox never sends bodies, headers or cookies.
+
+| Group | Entries |
+|---|---|
+| `console` | Uncaught errors, unhandled promise rejections and calls of `console.error` |
+| `network` | Requests that failed (status 400 or more, or no answer) and files of the page that did not load |
+
+A request entry has the method, the address, the status, how long it took in milliseconds, and the request id.
+The request id is the first of the response headers `x-request-id`, `cf-ray` and `x-vercel-id` that the page can read.
+A response from another origin shows its headers only when its server lists them in `Access-Control-Expose-Headers`.
+The entry never has a body, a header value other than the request id, or a cookie.
+
+The widget redacts the address of a request as it does the page address, see [Redaction and masking](web-widget.md#redaction-and-masking).
+A query value becomes `redacted` when its name has a secret word.
+Some of these words are `token`, `key`, `secret`, `password`, `auth`, `code`, `session` and `sig`.
+It also becomes `redacted` when the value looks like a token, an email address or a JWT.
+A path segment that looks like a secret becomes `:id`.
+
+The widget starts to record when the page loads, so an error before the panel opens is not lost.
+It keeps up to 50 entries of each group until it has read the settings.
+Then it applies them: a group that is off stops and drops what it holds, and `max` keeps the newest entries.
+The server applies the same limits, so a client that ignores the settings cannot store more.
+A letter holds at most 100 entries.
 
 ## Notify
 
@@ -240,7 +290,7 @@ After a new `SETTINGS_KEY`, the old secrets do not open, and you must enter them
 ## What the widget reads
 
 `GET /api/config` is public, and the widget calls it with the header `X-Project-Key`.
-It answers with `form`, `privacy.maskSelectors`, `privacy.notice`, `diagnostics`, `widget` and `access.allowAnonymous`.
+It answers with `form`, `privacy.maskSelectors`, `privacy.notice`, `privacy.imageRetentionDays`, `diagnostics`, `widget` and `access.allowAnonymous`.
 It never answers with `notify`, the allowed origins or the rate limits.
 It checks the key and the origin as submit does, and the answer is not cached.
 

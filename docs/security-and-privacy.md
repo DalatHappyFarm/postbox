@@ -75,18 +75,29 @@ Postbox stores:
 From the web widget in tester mode it also stores:
 
 - the page's recent error messages and failed request addresses (cleaned the same way, 300 characters each),
+- for a failed request, also the method, the status, how long it took and the request id (never a body, a header or a cookie),
 - the parts of the page the tester marked (never a field's value, and no text from an editable element),
 - their last steps on the page (clicks and page changes, never typed text).
 
 Error messages are written by the site's own code, so keep personal data out of them.
+A mailbox can turn off the errors or the failed requests.
+It also sets how many entries a letter keeps (at most 50 of each), see [Settings](settings.md#diagnostics).
+A mailbox can also add CSS selectors to the parts that the screenshot covers, see [Settings](settings.md#mask-selectors).
+Password fields, card fields and `data-postbox-mask` stay covered whatever the settings say.
 
 The kit and the web widget ask the tester for consent once.
 When the panel opens, each reads `GET /api/limits`: no note, image, id or page path goes with it, only what every request shows (the IP address, the browser headers, the origin of the page).
+The web widget also reads `GET /api/config` with the project key.
+It does so when the page loads where the button shows, and when the panel opens.
+It sends nothing else with that call.
 The letter, the images and the id are sent only when the tester taps Send.
 
-Postbox deletes the images of a letter from its image storage (R2 or an S3 bucket) 90 days after the letter came in, whatever its status.
+Postbox deletes the images of a letter from its image storage (R2 or an S3 bucket) after the days that the mailbox sets, whatever the status of the letter.
+The setting is `imageRetentionDays` (90 by default, at most 365), counted from the day the letter came in.
 The letter stays, and a brief shows the image as gone.
-Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, 180 days after it was closed.
+Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, after `closedLetterRetentionDays`.
+The default is 180 days and the most is 730, counted from the last change.
 Both run when a tester sends a letter, see [Self-hosting](self-hosting.md#image-retention).
 A notification channel sends the text of the letter, the screen, the platform and a link to the letter, never the images.
+The first-open text of the web widget names the days of the mailbox, and the mailbox can add its own `notice` to it, see [Settings](settings.md#notice).
 Mention in-app feedback and attached photos in your own privacy policy.

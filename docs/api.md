@@ -22,10 +22,18 @@ The dashboard words for them are in the [glossary](glossary.md).
   Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
   Then counts and sizes, magic bytes and pixel count, stripping, and parallel image writes.
   Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
-  It deletes the images of letters older than 90 days, and letters closed more than 180 days ago.
+  It deletes the images of letters older than the `imageRetentionDays` of their mailbox (default 90).
+  It deletes letters closed for longer than the `closedLetterRetentionDays` of their mailbox (default 180).
+  `meta.logs` can carry `{kind, message, source?, method?, url?, status?, seconds_before, duration_ms?, request_id?}` entries.
+  The kinds `error`, `rejection` and `console` are the group `console`, and `resource` and `request` are the group `network`.
+  The server keeps the newest `max` entries of each group of the mailbox and drops a group that is off.
+  A letter holds at most 100 entries.
+  `duration_ms` is a whole number of milliseconds, at most 3600000.
+  `request_id` is at most 100 characters of letters, digits and `._:/+=-`.
+  The server drops a value that does not fit.
   Returns `{id}`.
 - `GET /api/config` (CORS open on every answer): the parts of the mailbox settings that the widget reads. Header `X-Project-Key`.
-  The answer has `form`, `privacy` (`maskSelectors` and `notice`), `diagnostics`, `widget` and `access` (`allowAnonymous`).
+  The answer has `form`, `privacy` (`maskSelectors`, `notice` and `imageRetentionDays`), `diagnostics`, `widget` and `access` (`allowAnonymous`).
   It never has `notify`, the allowed origins or the rate limits.
   It checks the key and the origin as submit does (401, 403), and the request does not count for the rate limit.
   The answer carries `cache-control: no-store`. See [Settings](settings.md).
@@ -160,6 +168,7 @@ Both routes need the admin token. The agent token gets 403.
 
 The migration `0018_settings.sql` (D1: `0006_settings.sql`) adds the `settings` column and moves `allowed_origins` into it.
 The old column stays, and the server writes both.
+The migration `0020_logs_diagnostics.sql` (D1: `0008_logs_diagnostics.sql`) raises the limit of `logs` on a letter to 100 entries and 400,000 bytes.
 
 ### Sign in and Telegram
 
