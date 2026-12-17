@@ -115,7 +115,7 @@ Run that environment's migrations first.
 | `DATABASE_URL` | Pages secret | Postgres connection string, when you use Postgres |
 | `ADMIN_TOKEN` | Pages secret | Bearer token for the dashboard and the CLI |
 | `AGENT_TOKEN` | Pages secret, optional | Bearer token for a coding agent. It can only read, claim and report on letters, see [Agent token](#agent-token). It must differ from `ADMIN_TOKEN` |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | Telegram message when testers send letters, see [Telegram](telegram.md) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | The default Telegram bot: it messages you when testers send letters to a mailbox that has no channels, see [Telegram](telegram.md) and [Notifications](notifications.md) |
 | `SETTINGS_KEY` | Pages secret, optional | Seals the secrets in the mailbox settings (channel tokens, webhook URLs), see [Settings](settings.md#secrets). Make it with `openssl rand -base64 32`. Without it, a mailbox cannot store a new secret. Keep a copy: after a new key, the old secrets do not open |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |
