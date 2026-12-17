@@ -1,6 +1,6 @@
 // Direct upload (docs/api.md): the browser PUTs each image to a staging key of the bucket with a presigned URL, and the submit then claims the keys.
 // The images do not pass through the function, so the body limit of the host (about 4.5 MB on Vercel) does not apply to them.
-import type { BlobStore } from "./blob.ts";
+import { S3Error, type BlobStore } from "./blob.ts";
 import { tooBig, type Limits } from "./limits.ts";
 import { hex } from "./secure.ts";
 
@@ -85,9 +85,15 @@ export async function claimUploads(blobs: BlobStore | null, list: unknown, L: Li
   if (!claims.length) return { files: [], thumb: null };
   if (!blobs) return { status: 500, error: "misconfigured" };
   staged.push(...claims.map((c) => c.id));
+  const gone: Fail = { status: 400, error: "upload not found" };
   const read = await Promise.all(claims.map(async (c): Promise<Uint8Array | Fail> => {
-    const obj = await blobs.get(c.id);
-    if (!obj) return { status: 400, error: "upload not found" };
+    // Postbox made this key and checked its form. A bucket without s3:ListBucket answers 403 for a missing key, so 403 and 404 both mean gone.
+    const obj = await blobs.get(c.id).catch((e) => {
+      if (!(e instanceof S3Error && e.status === 403)) throw e;
+      console.error("staging read failed:", e.message);
+      return null;
+    });
+    if (!obj) return gone;
     const bytes = await readUpTo(obj.body, c.kind === "thumb" ? L.MAX_THUMB_BYTES : L.MAX_IMAGE_BYTES);
     return bytes ?? { status: 413, error: c.kind === "thumb" ? "thumb too large" : "image too large" };
   }));

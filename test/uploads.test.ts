@@ -40,10 +40,13 @@ const letters = async () => (await t.db.query("select cast(count(*) as int) as n
 const put = (slot: Slot, bytes: Uint8Array, headers: Record<string, string> = slot.headers) => s3.f(slot.url, { method: "PUT", headers, body: bytes as BodyInit });
 
 /** The whole direct upload of the given images, then the submit. Returns the submit answer. */
-async function send(images: { kind: "screenshot" | "photo" | "thumb"; type: string; bytes: Uint8Array }[], extra: object = {}, e = env) {
-  const got = await slots(await post("/api/uploads", wanting(...images.map((i) => file(i.kind, i.bytes.length, i.type))), {}, e));
+async function send(images: { kind: "screenshot" | "photo" | "thumb"; type: string; bytes: Uint8Array }[], extra: object = {}, e = env, headers: Record<string, string> = {}) {
+  const asked = await post("/api/uploads", wanting(...images.map((i) => file(i.kind, i.bytes.length, i.type))), headers, e);
+  if (asked.status !== 200) return { got: [], res: asked };
+  const got = await slots(asked);
   for (const [n, slot] of got.entries()) expect((await put(slot, images[n].bytes)).status).toBe(200);
-  return { got, res: await post("/api/submit", { text: "a letter", kind: "bug", uploads: got.map((s, n) => ({ id: s.id, kind: images[n].kind })), ...extra }, {}, e) };
+  // ?uploads=1 is what the widget sends: this letter was counted by the uploads call
+  return { got, res: await post("/api/submit?uploads=1", { text: "a letter", kind: "bug", uploads: got.map((s, n) => ({ id: s.id, kind: images[n].kind })), ...extra }, headers, e) };
 }
 /** An object in the bucket as the browser would leave it, without the presign step. */
 const stage = (name: string, bytes: Uint8Array, type = "image/jpeg") => {
@@ -59,6 +62,11 @@ describe("GET /api/limits: upload", () => {
     expect(await upload(env)).toBe("direct");
     expect(await upload(t.env)).toBe("multipart"); // the R2 binding
     expect(await upload({ ...env, S3_BUCKET: undefined })).toBe("multipart"); // no storage
+  });
+
+  it("is multipart with DIRECT_UPLOAD=off, on S3 too; any other value leaves direct upload on", async () => {
+    for (const off of ["off", "OFF", " Off "]) expect(await upload({ ...env, DIRECT_UPLOAD: off }), off).toBe("multipart");
+    for (const on of ["on", "", "true", "no"]) expect(await upload({ ...env, DIRECT_UPLOAD: on }), JSON.stringify(on)).toBe("direct");
   });
 
   it("keeps the other fields", async () => {
@@ -188,8 +196,8 @@ describe("POST /api/uploads", () => {
     expect((await post("/api/uploads", "{}", { "content-length": String(16 * 1024 + 1) })).status).toBe(413);
   });
 
-  it("is not available when the store cannot presign (R2, or no storage)", async () => {
-    for (const e of [t.env, { ...env, S3_BUCKET: undefined }]) {
+  it("is not available when the store cannot presign (R2, or no storage), or with DIRECT_UPLOAD=off", async () => {
+    for (const e of [t.env, { ...env, S3_BUCKET: undefined }, { ...env, DIRECT_UPLOAD: "off" }]) {
       const res = await post("/api/uploads", wanting(file("photo", 10)), {}, e);
       expect([res.status, await res.json(), res.headers.get("access-control-allow-origin")]).toEqual([501, { error: "direct upload is not available" }, "*"]);
     }
@@ -389,6 +397,98 @@ describe("POST /api/submit with uploads", () => {
     expect(res.status).toBe(201);
     expect(s3.objects.has(id)).toBe(true);
     expect([...s3.objects.keys()].filter((k) => k.startsWith("demo/"))).toEqual([]);
+  });
+});
+
+describe("a letter with images counts once in the rate limits", () => {
+  const phone = { "x-device-id": "phone" };
+  const image = [{ kind: "photo" as const, type: "image/jpeg", bytes: jpeg() }];
+
+  it("20 letters with images from one device pass with the default limits, and the 21st is refused", async () => {
+    for (let n = 1; n <= 20; n++) {
+      const { res } = await send(image, {}, env, phone);
+      expect(res.status, `letter ${n}`).toBe(201);
+      expect(await logged(), `after letter ${n}`).toBe(n); // one entry for each letter: the uploads call
+    }
+    const refused = await post("/api/uploads", wanting(file("photo", 10)), phone);
+    expect([refused.status, await refused.json()]).toEqual([429, { error: "rate limit exceeded" }]);
+    expect(await letters()).toBe(20);
+    await settle();
+    expect(s3.staging()).toEqual([]);
+  });
+
+  it("a letter without images still counts once, so 20 of them and the 21st is refused", async () => {
+    for (let n = 1; n <= 20; n++) expect((await post("/api/submit", { text: "plain" }, phone)).status, `letter ${n}`).toBe(201);
+    expect((await post("/api/submit", { text: "plain" }, phone)).status).toBe(429);
+    expect(await logged()).toBe(20);
+  });
+
+  it("at the limit, a letter whose images came from its own uploads call is not refused by that call's entry", async () => {
+    for (let n = 1; n <= 19; n++) expect((await post("/api/submit", { text: "plain" }, phone)).status).toBe(201);
+    const { res } = await send(image, {}, env, phone); // the 20th entry is the uploads call
+    expect(res.status).toBe(201);
+    expect(await logged()).toBe(20);
+  });
+
+  it("at the limit, a submit without uploads is refused, and one that sends ?uploads=1 without images too", async () => {
+    for (let n = 1; n <= 20; n++) await post("/api/submit", { text: "plain" }, phone);
+    expect(await logged()).toBe(20);
+    const plain = await post("/api/submit", { text: "one too many" }, phone);
+    expect([plain.status, await plain.json()]).toEqual([429, { error: "rate limit exceeded" }]);
+    expect(await logged()).toBe(20); // refused before the body is read: nothing is logged
+    const flagged = await post("/api/submit?uploads=1", { text: "claims nothing", uploads: [] }, phone);
+    expect([flagged.status, await flagged.json()]).toEqual([429, { error: "rate limit exceeded" }]);
+    expect(await letters()).toBe(20);
+  });
+
+  it("at the limit, a claim of images that were not uploaded is refused and logged, and then the caller is over the limit", async () => {
+    for (let n = 1; n <= 20; n++) await post("/api/submit", { text: "plain" }, phone);
+    const fake = { text: "x", uploads: [{ id: `uploads/${"ab".repeat(16)}/0.jpg`, kind: "photo" }] };
+    const first = await post("/api/submit?uploads=1", fake, phone);
+    expect([first.status, await first.json()]).toEqual([400, { error: "upload not found" }]);
+    expect(await logged()).toBe(21);
+    const again = await post("/api/submit?uploads=1", fake, phone);
+    expect([again.status, await again.json()]).toEqual([429, { error: "rate limit exceeded" }]);
+    expect(await logged()).toBe(21);
+    expect(await letters()).toBe(20);
+  });
+
+  it("a submit with uploads still checks the other limits: the device and the mailbox", async () => {
+    const limit = await admin("/api/projects/demo/settings", { method: "PUT", body: JSON.stringify({ access: { rateLimits: { perMailboxHour: 2 } } }) });
+    expect(limit.status).toBe(200);
+    expect((await send(image, {}, env, { "x-device-id": "a" })).res.status).toBe(201);
+    expect((await send(image, {}, env, { "x-device-id": "b" })).res.status).toBe(201);
+    expect((await send(image, {}, env, { "x-device-id": "c" })).res.status).toBe(429); // the third uploads call
+    expect(await logged()).toBe(2);
+  });
+});
+
+describe("a staging key that the bucket does not give", () => {
+  const key = (n: number) => `uploads/${"ab".repeat(16)}/${n}.jpg`;
+
+  it("a 403 for a missing key (no s3:ListBucket) is 400 upload not found, and what was written is deleted", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    s3.state.denyMissing = true;
+    const present = stage("0.jpg", jpeg());
+    const res = await post("/api/submit?uploads=1", { text: "x", uploads: [{ id: present, kind: "photo" }, { id: key(1), kind: "photo" }] });
+    expect([res.status, await res.json(), res.headers.get("access-control-allow-origin")]).toEqual([400, { error: "upload not found" }, "*"]);
+    await settle();
+    expect(s3.staging()).toEqual([]);
+    expect(await letters()).toBe(0);
+    expect(log.mock.calls).toEqual([["staging read failed:", "s3 get failed: 403 AccessDenied"]]); // the code only, never the key or a secret
+    log.mockRestore();
+  });
+
+  it("a 404 is the same answer", async () => {
+    const res = await post("/api/submit", { text: "x", uploads: [{ id: key(0), kind: "photo" }] });
+    expect([res.status, await res.json()]).toEqual([400, { error: "upload not found" }]);
+  });
+
+  it("any other failure of the bucket is still an error of the server, and nothing is stored", async () => {
+    s3.state.failGets = true;
+    const id = stage("0.jpg", jpeg());
+    await expect(post("/api/submit", { text: "x", uploads: [{ id, kind: "photo" }] })).rejects.toThrow(/^s3 get failed: 500 InternalError$/);
+    expect(await letters()).toBe(0);
   });
 });
 

@@ -70,10 +70,19 @@ function objectUrl(c: S3Config, key: string): URL {
   return new URL(c.pathStyle ? `${base.origin}${prefix}/${c.bucket}/${path}` : `${base.protocol}//${c.bucket}.${base.host}${prefix}/${path}`);
 }
 
+/** A failed call to the S3 service. The message has the status and the error code only, never a body or a key. */
+export class S3Error extends Error {
+  status: number;
+  constructor(op: string, status: number, code?: string) {
+    super(`s3 ${op} failed: ${status}${code ? ` ${code}` : ""}`);
+    this.status = status; // no parameter property: the Node entry runs this file with type stripping only
+  }
+}
+
 /** The error code that S3 puts in the XML body of a failure, such as AccessDenied. Never the whole body. */
 async function failure(op: string, res: Response) {
   const code = /<Code>(\w+)<\/Code>/.exec(await res.text().catch(() => ""))?.[1];
-  return new Error(`s3 ${op} failed: ${res.status}${code ? ` ${code}` : ""}`);
+  return new S3Error(op, res.status, code);
 }
 
 export function s3Store(c: S3Config, io: BlobIo = {}): BlobStore {

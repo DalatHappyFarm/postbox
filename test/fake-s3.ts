@@ -6,7 +6,8 @@ export const SECRET = "secret-key-value";
 // "browser" is verified for real: the signature is computed again with lib/sigv4.ts from the URL and the headers that the browser sends.
 export function fakeS3() {
   const objects = new Map<string, { bytes: Uint8Array; type: string }>();
-  const state = { failPuts: false, now: () => Date.now() };
+  // denyMissing: a missing key is a 403, as on a bucket whose role has no s3:ListBucket right. failGets: every GET is a 500.
+  const state = { failPuts: false, denyMissing: false, failGets: false, now: () => Date.now() };
   const presigned = async (u: URL, init: RequestInit) => {
     const q = new URLSearchParams(u.search);
     const signature = q.get("X-Amz-Signature");
@@ -35,8 +36,10 @@ export function fakeS3() {
       return new Response(null, { status: 200 });
     }
     if (method === "DELETE") return new Response(null, { status: objects.delete(key) ? 204 : 404 });
+    if (state.failGets) return new Response("<Error><Code>InternalError</Code></Error>", { status: 500 });
     const o = objects.get(key);
-    return o ? new Response(o.bytes as BodyInit, { headers: { "content-type": o.type } }) : new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+    if (o) return new Response(o.bytes as BodyInit, { headers: { "content-type": o.type } });
+    return state.denyMissing ? new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }) : new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
   }) as typeof fetch;
   const staging = () => [...objects.keys()].filter((k) => k.startsWith("uploads/"));
   return { f, objects, state, staging };

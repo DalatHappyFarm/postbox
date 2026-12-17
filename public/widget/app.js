@@ -1264,7 +1264,8 @@ export function start(script, queue = [], init = {}) {
       }
       let res;
       try {
-        res = await fetchWithin(sendTimeout(direct ? 0 : bytes), `${origin}/api/submit`, { ...fetchInit, method: "POST", headers, body });
+        // ?uploads=1 tells the server that the uploads call counted this letter already (the rate limits count it once).
+        res = await fetchWithin(sendTimeout(direct ? 0 : bytes), `${origin}/api/submit${direct ? "?uploads=1" : ""}`, { ...fetchInit, method: "POST", headers, body });
       } catch {
         if (run === S.run) setError(t.errors.offline);
         return;
