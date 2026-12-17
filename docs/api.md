@@ -11,13 +11,15 @@ The dashboard words for them are in the [glossary](glossary.md).
 
 - `GET /api/limits`: the active size limits for clients, cached for an hour: `max_attachments`, `max_image_bytes`, `max_total_bytes`, `max_thumb_bytes`, `max_text`, `image_types` and `upload`.
   `upload` is `direct` when the image storage is S3-compatible, and `multipart` otherwise.
+  The instance setting `DIRECT_UPLOAD=off` also makes it `multipart`, see [Self-hosting](self-hosting.md#direct-upload-from-the-browser).
   A client that sees `direct` may send its images with `POST /api/uploads`.
   An older client ignores the field and sends multipart.
 - `POST /api/submit` (CORS open on every answer, errors included, so a web page can read the reason; used by the kit and the web widget): header `X-Project-Key`, optional `X-Device-Id` (the per-device rate limit is per ip without it).
   When the mailbox has allowed origins, a request whose `Origin` is not on the list gets 403 `origin not allowed`, before the rate limit; a request without `Origin` (an app) is accepted.
   Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id, fields}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
   JSON (kit 0.1.0, still accepted): the same fields plus `screenshot` as base64, stored as attachment 0.
-  Direct upload (web widget, see `POST /api/uploads`): JSON with the same fields plus `uploads`, in place of image files.
+  Direct upload (web widget, see `POST /api/uploads`): JSON with the same fields plus `uploads`, in place of image files, sent to `/api/submit?uploads=1`.
+  The query `uploads=1` says that the uploads call has counted this letter already, see the rate limits below.
   `uploads` is an array of `{id, kind}` with the `id` and the `kind` from the answer of `POST /api/uploads`, in display order.
   The server reads each staged object from the image storage, and holds it to the rules of an uploaded file.
   It checks the real size against the limits (413), the magic bytes (415) and the pixel count (415), and it strips JPEG metadata.
@@ -25,7 +27,8 @@ The dashboard words for them are in the [glossary](glossary.md).
   It deletes them also when the submit fails, with the same error as a multipart submit.
   An `id` that is not a staging key (`uploads/<32 hex characters>/<n>.jpg` or `.png`) is 400 `invalid uploads`, so no other object can be claimed.
   An object that is gone is 400 `upload not found`.
-  On AWS S3 a role without `s3:ListBucket` makes S3 answer a missing key with AccessDenied, and the submit then answers 500.
+  The bucket answers 404 for it, or 403 when the role has no `s3:ListBucket` right, and Postbox treats both the same way.
+  Any other failure of the bucket is 500.
   `text` is required, `kind` is `bug|idea|other`, `platform` is `ios|android|web`; images are JPEG or PNG by magic bytes, and JPEG metadata (EXIF, GPS) is stripped on the server.
   `fields` is an object of reporter fields by key, for example `{"email": "tester@example.com", "plan": "pro"}`, see [Reporter fields](#reporter-fields).
   The header of each image must show at least 1 pixel and at most 40 million (8000 x 5000); otherwise 415.
@@ -33,6 +36,8 @@ The dashboard words for them are in the [glossary](glossary.md).
   A mailbox with `MAX_NEW_LETTERS` unread letters (default 1000) answers 429 `mailbox full`, until letters leave the status new.
   The allowed origins and the rate limits come from the mailbox settings. A rate limit of the mailbox never goes above the instance limit.
   Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
+  A submit goes into the rate-limit log after Postbox reads its body, whatever the result.
+  The exception is a submit that claimed images from an uploads call, because that call logged the letter.
   Then the text and the meta values, then `fields`, then counts and sizes, magic bytes and pixel count, stripping, and parallel image writes.
   Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
   It deletes the images of letters older than the `imageRetentionDays` of their mailbox (default 90).
@@ -49,7 +54,7 @@ The dashboard words for them are in the [glossary](glossary.md).
   The browser sends its images straight to the image storage with a presigned URL, so they do not pass through the function.
   The body limit of the host (about 4.5 MB on Vercel) then does not apply to the images.
   Only a mailbox on S3-compatible storage has this route.
-  With R2 or no storage it answers 501 `direct upload is not available`, and `GET /api/limits` says `multipart`.
+  With R2 or no storage, or with `DIRECT_UPLOAD=off`, it answers 501 `direct upload is not available`, and `GET /api/limits` says `multipart`.
   Header `X-Project-Key`, optional `X-Device-Id`.
   Body: JSON of at most 16 KB, with `Content-Length`: `{"files": [{"kind": "screenshot", "type": "image/jpeg", "bytes": 52311}]}`.
   `kind` is `screenshot`, `photo` or `thumb`, with at most one screenshot and one thumb.
@@ -59,7 +64,14 @@ The dashboard words for them are in the [glossary](glossary.md).
   An image over a limit is 413, and a type that is not allowed is 415.
   Check order and rate limits are those of submit: project key, allowed origins, rate limit, mailbox full, then the body.
   The call goes into the same log as a submit, so it cannot be used to flood.
-  A letter with images makes two calls, this one and the submit, and both count for the rate limits.
+  A letter counts once: this call logs it, and the submit that claims its images (`/api/submit?uploads=1`) logs nothing.
+  That submit still checks the rate limits.
+  The entry of this call does not refuse the submit of the same letter.
+  So 20 letters with images from one device pass with the default limit of 20.
+  The 21st gets 429 from this route.
+  A submit without images, or with `uploads=1` but no images that it can claim, logs as any submit does.
+  When a counter is exactly at its limit, a submit without `?uploads=1` gets 429 before Postbox reads its body.
+  A submit with `?uploads=1` is read first, and it gets 429 when it has no images to claim.
   Answer 200 `{"uploads": [{"id", "url", "headers"}]}`, one entry for each file, in the same order, with `cache-control: no-store`.
   `url` is a presigned `PUT` URL for one object.
   It works for 5 minutes.

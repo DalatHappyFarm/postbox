@@ -184,7 +184,7 @@ The widget sends:
 
 The widget reads `upload` from `GET /api/limits`.
 With `multipart`, it sends the images in the same request as the letter.
-This is the case for R2 storage and for a server from before direct upload.
+This is the case for R2 storage, for a server from before direct upload, and for a server with `DIRECT_UPLOAD=off`.
 
 With `direct` (an S3-compatible bucket), the images do not pass through the Postbox function:
 

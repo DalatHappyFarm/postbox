@@ -18,7 +18,7 @@ The layer above limits each layer.
 
 | Layer | Where | What it does |
 |---|---|---|
-| Instance | Environment variables and `wrangler.toml` | Sets the defaults and the hard limits for every mailbox, for example `RATE_PER_DEVICE_HOUR`. See [Self-hosting](self-hosting.md#limits) |
+| Instance | Environment variables and `wrangler.toml` | Sets the defaults and the hard limits for every mailbox, for example `RATE_PER_DEVICE_HOUR`. It also holds the choices of the host, for example `DIRECT_UPLOAD=off`, which stops direct upload of images for every mailbox. See [Self-hosting](self-hosting.md#limits) |
 | Mailbox | The settings document in the database | Sets the policy of one mailbox, inside the instance limits |
 | Host page | `data-` attributes and the widget calls `identify` and `setContext` | Gives values only, for example the name of the signed-in user. It never changes a policy |
 

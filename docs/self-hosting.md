@@ -212,6 +212,10 @@ The bucket needs two settings, on any S3 service:
 The settings are in [Postbox on Vercel](hosting-vercel.md#direct-upload-from-the-browser).
 The React Native kit and the dashboard still send images through the function.
 
+If you use S3 but cannot set the CORS rule on the bucket, set the instance variable `DIRECT_UPLOAD` to `off`.
+Then `GET /api/limits` says `"upload": "multipart"`, `POST /api/uploads` answers 501, and the widget sends its images through the function as before.
+On Vercel, the body limit of the function then applies to the widget too, see [Limits on Vercel](hosting-vercel.md#limits-on-vercel).
+
 ## Setup
 
 This section sets up Cloudflare Pages with R2.
@@ -310,6 +314,7 @@ Run that environment's migrations first.
 | `SETTINGS_KEY` | Pages secret, optional | Seals the secrets in the mailbox settings (channel tokens, webhook URLs), see [Settings](settings.md#secrets). Make it with `openssl rand -base64 32`. Without it, a mailbox cannot store a new secret. Keep a copy: after a new key, the old secrets do not open |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `STORAGE`, `S3_*`, `AWS_ROLE_ARN` | Secrets or variables, optional | Image storage in an S3-compatible service, see [Choose image storage](#choose-image-storage) |
+| `DIRECT_UPLOAD` | Variable, optional | `off` stops direct upload from the browser, see [Direct upload](#direct-upload-from-the-browser). Any other value, or none, leaves it on when the storage is S3 |
 | `CLIENT_IP_HEADER` | Variable, optional | The header that holds the client address, see [Client address](#client-address) |
 | `SQLITE_PATH`, `PORT`, `HOST`, `PUBLIC_URL` | Environment, Node only | See [Choose a host](#choose-a-host) |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |

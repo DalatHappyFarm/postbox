@@ -190,6 +190,9 @@ In the AWS console, open the bucket, then Permissions, then Cross-origin resourc
 ]
 ```
 
+If you cannot set the CORS rule, set the environment variable `DIRECT_UPLOAD` to `off`.
+The widget then sends its images through the function, and the limits of [Limits on Vercel](#limits-on-vercel) apply to it.
+
 If a site has a Content Security Policy, its `connect-src` must also allow the bucket, for example `https://<bucket>.s3.<region>.amazonaws.com`.
 Without the CORS rule, the widget shows "Could not reach the server" and the browser console shows a CORS error for the bucket.
 
@@ -222,6 +225,7 @@ If `GET /api/limits` says `"upload": "multipart"`, the storage is not S3 and the
 A Vercel Function accepts a request body of 4.5 MB at most.
 The web widget is not held to it, because it sends its images straight to the bucket, see [Direct upload from the browser](#direct-upload-from-the-browser).
 The default limits of Postbox (15 MB in total) work for the widget.
+With `DIRECT_UPLOAD=off`, the widget sends its images in the submit, and it needs the lower limits below too.
 
 The React Native kit still sends its images in the submit.
 A larger submit gets the Vercel error `413 FUNCTION_PAYLOAD_TOO_LARGE`, before Postbox sees it.
