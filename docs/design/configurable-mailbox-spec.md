@@ -43,7 +43,7 @@ One `settings` JSON document per mailbox, with a `version` number.
 A hand-written validator checks it on every write. The server clamps each value to the instance limits.
 Read and write it through:
 - the dashboard (a Settings tab per mailbox);
-- the API: `GET` and `PUT /api/admin/mailboxes/:slug/settings`;
+- the API: `GET` and `PUT /api/projects/:slug/settings` (the admin routes keep their technical name, project);
 - the CLI: `postbox settings get|set|export|import`, so a team can keep settings as code.
 
 Sections:
@@ -125,16 +125,27 @@ The widget sends only the keys that the mailbox form has. It drops the other key
 | Unit | Content | Depends on |
 |---|---|---|
 | U0 | settings document, validator, defaults, migration, API get and put | - |
-| U1 | `BlobStore` (r2, s3 with SigV4 and presigned upload), `CLIENT_IP_HEADER`, Vercel and Node entries | - |
+| U1 | `BlobStore` (r2, s3 with SigV4), `CLIENT_IP_HEADER`, Vercel and Node entries | - |
+| U1b | browser direct upload with presigned URLs, and the server check of the object | U1, U2 |
 | U2 | form fields: widget `identify`, `setContext` and `reset`, form rendering, server checks | U0 |
 | U3 | privacy: mask selectors, retention per mailbox | U0 |
 | U4 | diagnostics capture with limits | U0 |
 | U5 | notify channels: slack, webhook, secret encryption | U0 |
 | U6 | dashboard Settings tab and CLI `settings` commands | U0 |
 
-U0 and U1 start together. U2 to U6 start when U0 is merged.
+U0 and U1 start together. U2 to U6 start when U0 is merged. U1b starts when U1 and U2 are merged, because it changes the widget's send path.
 Each unit adds its tests (vitest, PGlite) and updates its user docs (`docs/`).
 `pnpm test` and `pnpm typecheck` must pass before a merge.
+
+## Decisions made during the build
+
+- The Node entry uses Neon (`DATABASE_URL`) or a SQLite file through `node:sqlite` (`SQLITE_PATH`). A plain Postgres server needs a driver, which is a new dependency, so it is not offered.
+- Client IP defaults: `cf-connecting-ip` on Cloudflare, `x-real-ip` on Vercel, and the socket address on Node unless `CLIENT_IP_HEADER` is set. For `x-forwarded-for`, Postbox takes the right-most address.
+- The widget captures `console.error` only, not warnings, so warnings do not push errors out of the cap.
+- When the widget cannot read `GET /api/config`, it sends no screenshot and no element text, because it cannot know what the mailbox masks.
+- `access.allowAnonymous: false` needs a visible `userId`, `email` or `name` field; the validator refuses it otherwise.
+- A mailbox's own Telegram bot only notifies. Deciding from the chat stays on the instance bot, because only that bot's webhook reaches Postbox.
+- `SETTINGS_KEY` has no rotation yet: a new key makes the stored secrets unreadable, so the owner enters them again.
 
 ## Not in this plan
 
