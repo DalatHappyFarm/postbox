@@ -5,6 +5,7 @@ import { clientIp, ipGroup } from "./ip.ts";
 import { CLOUDFLARE, type Platform } from "./platform.ts";
 import { readLimits, type Limits } from "./limits.ts";
 import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine, type LogCaps } from "./context.ts";
+import { checkFields } from "./fields.ts";
 import { sealSettings } from "./crypto-settings.ts";
 import { notifyNewLetter } from "./notify.ts";
 import { connectTelegram, telegramUpdate } from "./telegram.ts";
@@ -206,7 +207,7 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   // Logged before the body is read, so malformed floods count too.
   await store.logSubmit(project.id, reporter, ipHash);
 
-  const p = await parseLetter(req, blobs, L, bad, S.diagnostics);
+  const p = await parseLetter(req, blobs, L, bad, S.diagnostics, S);
   if (p instanceof Response) return p;
 
   // Retention promised to users: each mailbox sets its days (settings.privacy); the ages here are for a mailbox that has no value.
@@ -226,8 +227,11 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
 
 type Letter = { b: Row; text: string; kind: string; f: Row; imgs: Img[]; thumb: Img | null };
 
-/** Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping. */
-async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps): Promise<Letter | Response> {
+/**
+ * Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping.
+ * `S` (the mailbox settings) is given by the public submit: it checks the reporter fields against the form before any image is read.
+ */
+async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps, S?: Effective): Promise<Letter | Response> {
   // 2. Content-Length guard before parsing.
   const multipart = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data");
   const cl = req.headers.get("content-length");
@@ -286,6 +290,12 @@ async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad
     if (v === undefined) return bad(400, `invalid ${k}`);
     f[k] = v;
   }
+  f.fields = null;
+  if (S) {
+    const r = checkFields(b.fields, S.form.fields, { anonymous: S.access.allowAnonymous });
+    if ("error" in r) return bad(r.status, r.error);
+    f.fields = r.ok;
+  }
 
   // 3. counts and sizes, from the declared sizes, before any image byte is read.
   if (files.length + (jsonShot !== null ? 1 : 0) > L.MAX_ATTACHMENTS) return bad(413, "too many images");
@@ -330,7 +340,7 @@ async function saveLetter(blobs: BlobStore | null, store: Store, project: { id: 
   const { b, text, kind, f, imgs, thumb } = p;
   const id = await store.insertLetter({
     project_id: project.id, kind, text, screen: f.screen, app_version: f.app_version, build: f.build, platform: b.platform ?? null, device: f.device, os: f.os,
-    locale: f.locale, url: f.url, reporter_hash: reporter, source, logs: f.logs, marks: f.marks, trail: f.trail,
+    locale: f.locale, url: f.url, reporter_hash: reporter, source, logs: f.logs, marks: f.marks, trail: f.trail, fields: f.fields,
   });
 
   if (imgs.length) {
@@ -528,6 +538,12 @@ async function addLetter(req: Request, blobs: BlobStore | null, store: Store, L:
   if (typeof slug !== "string") return fail(400, "project is required");
   const project = await store.projectBySlug(slug);
   if (!project) return fail(404, "unknown project");
+  if (p.b.fields != null) {
+    // The owner adds the letter by hand: the types and the form keys count, `required` and `allowAnonymous` do not.
+    const r = checkFields(p.b.fields, (await store.settings(slug))?.form.fields ?? [], null);
+    if ("error" in r) return fail(r.status, r.error);
+    p.f.fields = r.ok;
+  }
   const id = await saveLetter(blobs, store, project, p, "web", null);
   return id === null ? fail(500, "could not store images") : json({ id }, 201);
 }

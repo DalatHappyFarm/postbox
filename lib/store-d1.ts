@@ -77,10 +77,10 @@ export function d1Store(db: D1Database): Store {
       await run(`update feedback set images_purged_at = ${NOW} where id in (select value from json_each(?))`, JSON.stringify(ids));
     },
     async insertLetter(l) {
-      const r = await one(`insert into feedback (project_id, kind, text, text_lc, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id`,
+      const r = await one(`insert into feedback (project_id, kind, text, text_lc, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail, fields)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id`,
       l.project_id, l.kind, l.text, l.text.toLowerCase(), l.screen, l.app_version, l.build, l.platform, l.device, l.os, l.locale, l.url, l.reporter_hash, l.source,
-      l.logs ? JSON.stringify(l.logs) : null, l.marks ? JSON.stringify(l.marks) : null, l.trail ? JSON.stringify(l.trail) : null);
+      l.logs ? JSON.stringify(l.logs) : null, l.marks ? JSON.stringify(l.marks) : null, l.trail ? JSON.stringify(l.trail) : null, l.fields ? JSON.stringify(l.fields) : null);
       return r!.id;
     },
     async attachImages(id, images, thumbKey) {
@@ -131,16 +131,16 @@ export function d1Store(db: D1Database): Store {
     },
     async letter(id) {
       const [a, atts, dups, events] = await batch([
-        st(`select ${LETTER_COLUMNS}, f.logs, f.trail, f.marks, f.element from feedback f join projects p on p.id = f.project_id where f.id = ?`, id),
+        st(`select ${LETTER_COLUMNS}, f.logs, f.trail, f.marks, f.element, f.fields from feedback f join projects p on p.id = f.project_id where f.id = ?`, id),
         st("select position, kind, bytes, content_type from attachments where feedback_id = ? order by position", id),
         // the first line of the text, at most 200 characters
         st("select id, substr(substr(text, 1, instr(text || char(10), char(10)) - 1), 1, 200) as text, attachment_count from feedback where duplicate_of = ? order by id", id),
         st("select id, at, actor, status, note, agent_note, facts from (select * from feedback_events where feedback_id = ? order by id desc limit 200) order by id", id),
       ]);
       if (!a.results.length) return null;
-      const { logs, trail, marks, element, ...rest } = a.results[0];
+      const { logs, trail, marks, element, fields, ...rest } = a.results[0];
       return {
-        ...asLetter(rest), logs: parse(logs), trail: parse(trail),
+        ...asLetter(rest), logs: parse(logs), trail: parse(trail), fields: parse(fields),
         marks: parse(marks) ?? (element ? [{ ...JSON.parse(element), type: "element" }] : null),
         attachments: atts.results, duplicates: dups.results,
         events: events.results.map((e) => ({ ...e, facts: e.facts === null ? null : !!e.facts })),
