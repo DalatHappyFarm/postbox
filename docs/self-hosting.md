@@ -196,7 +196,7 @@ Keep the bucket private.
 Postbox serves every image through the API, after it checks the token of the caller.
 On AWS S3, switch Block Public Access on for the bucket.
 Postbox needs three rights on the objects of the bucket only: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`.
-The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same 90-day safety net.
+The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same safety net, set to the largest `imageRetentionDays` of your mailboxes.
 
 ## Setup
 
@@ -224,7 +224,8 @@ npx wrangler pages secret put ADMIN_TOKEN --project-name postbox
 # 2b. Optional key for the secrets in mailbox settings (generate it with: openssl rand -base64 32)
 npx wrangler pages secret put SETTINGS_KEY --project-name postbox
 
-# 3. Optional safety net: R2 deletes every object after 90 days. Postbox already deletes images after 90 days (see "Image retention").
+# 3. Optional safety net: R2 deletes every object after 90 days. Postbox already deletes images after the days of each mailbox (see "Image retention").
+# Use the largest imageRetentionDays of your mailboxes in place of 90 (at most 365), or skip this step.
 # Run it for the staging bucket too.
 npx wrangler r2 bucket lifecycle add postbox-shots expire-images --expire-days 90
 ```
@@ -411,13 +412,16 @@ cd packages/cli && pnpm link --global
 
 ## Image retention
 
-Postbox keeps the promise to testers that it deletes images after 90 days.
-Every submit runs a clean-up, after the checks and before it stores the letter:
+Postbox keeps the promise to testers that it deletes images after the days that the mailbox sets.
+Each mailbox sets `privacy.imageRetentionDays` (default 90, from 1 to 365) and `privacy.closedLetterRetentionDays` (default 180, from 30 to 730), see [Settings](settings.md#privacy).
+A mailbox with no valid value uses the defaults.
+Every submit, to any mailbox, runs a clean-up, after the checks and before it stores the letter:
 
-- It deletes the images of letters that came in more than 90 days ago from the image storage, whatever the status of the letter.
+- It deletes the images of letters that came in more than `imageRetentionDays` ago from the image storage, whatever the status of the letter.
   The letter stays, and a brief lists the image as `gone`.
   Postbox records the delete in the column `images_purged_at`, so it does the work once.
-- It deletes closed letters (Done, Won't fix or Duplicate), with their images, 180 days after the last change.
+- It deletes closed letters (Done, Won't fix or Duplicate), with their images, `closedLetterRetentionDays` after the last change.
+- It reads the days of each letter's mailbox in the same SQL statement, so the clean-up costs no extra query.
 - It works on at most 200 letters of each kind per submit, so a submit never does a large job.
   A mailbox with old data and no new letters keeps that data until the next submit.
 - The image delete runs after the response (on a host that cannot run work after the response, before it).
@@ -428,6 +432,8 @@ It cleans up old letters over the next submits, 200 at a time.
 
 As an extra safety net, you can add a lifecycle rule to the bucket, on R2 or on your S3 service.
 It also deletes images that Postbox lost track of, for example after a failed delete of a closed letter.
+Set its days to the largest `imageRetentionDays` of your mailboxes.
+A shorter rule deletes the images of a mailbox that keeps them longer.
 See the optional command in [Setup](#setup).
 Mention this retention in your privacy policy, see [Security and privacy](security-and-privacy.md).
 

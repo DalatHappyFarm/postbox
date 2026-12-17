@@ -114,7 +114,7 @@ export type Item = {
   /** Web widget: the page's recent errors and failed requests, the parts of the page the tester marked and their last steps before sending (detail only). */
   logs?: Log[] | null; marks?: Mark[] | null; trail?: Step[] | null;
 };
-export type Log = { kind: string; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number };
+export type Log = { kind: string; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number; duration_ms?: number; request_id?: string };
 export type Step = { kind: "load" | "navigate" | "click" | "change"; name?: string; text?: string; url?: string; seconds_before: number };
 export type Mark = { type: "element" | "area"; selector: string; html?: string; text?: string; style?: string; rect?: { x: number; y: number; w: number; h: number } };
 
@@ -153,13 +153,14 @@ export function stepLine(s: Step): string {
 
 /** One line per entry: "3 s before sending, request: GET https://shop.test/api/cart: 500 Internal Server Error". */
 export function logLine(e: Log): string {
+  const took = [Number.isInteger(e.duration_ms) ? `${e.duration_ms} ms` : "", e.request_id ? `request id ${e.request_id}` : ""].filter(Boolean).join(", ");
   const what = e.kind === "request"
-    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}`
+    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}${took ? ` (${took})` : ""}`
     : e.kind === "resource" ? `${e.message}${e.url ? `: ${e.url}` : ""}`
     : `${e.message}${e.source ? ` at ${e.source}` : ""}`;
   return line(`${e.seconds_before} s before sending, ${e.kind}: ${what}`);
 }
-/** Downloaded image paths in display order, and the positions whose image is gone (R2 deletes images after 90 days). */
+/** Downloaded image paths in display order, and the positions whose image is gone (the image storage deletes them after the mailbox's image retention). */
 type Photos = { photos: string[]; missing_photos: number[] };
 /** `postbox brief --json` / `claim --json`: the letter, its photo paths and the full duplicates with their paths. */
 export type Brief = Omit<Item, "duplicates"> & Photos & { duplicates: (Omit<Item, "duplicates"> & Photos)[] };
@@ -183,7 +184,7 @@ function decision(i: Omit<Item, "duplicates">, top: boolean): string[] {
 function one(i: Omit<Item, "duplicates">, ph: Photos, heading: string, intro: string[] = [], top = false): string[] {
   let k = 0; // positions run 0..n-1, so image n is either missing or the next downloaded path
   const images = Array.from({ length: ph.photos.length + ph.missing_photos.length }, (_, n) =>
-    `- image ${n + 1}: ${ph.missing_photos.includes(n) ? "gone (images are deleted after 90 days)" : ph.photos[k++]}`);
+    `- image ${n + 1}: ${ph.missing_photos.includes(n) ? "gone (images are deleted after the mailbox's image retention)" : ph.photos[k++]}`);
   return [
     heading, "", ...intro,
     ...row("mailbox", i.project), ...row("kind", i.kind), ...row("priority", prio(i.priority)), ...row("labels", i.labels?.join(", ")), ...row("status", i.status),

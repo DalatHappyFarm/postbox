@@ -73,16 +73,27 @@ The widget sends:
 - the browser and viewport (`device`), the OS, the language,
 - the build and a random per-browser id.
 
-Where the button shows (tester mode, staging hosts) the letter also carries the page's 20 most recent errors and failed requests.
-These are uncaught errors, rejections, `console.error`, resources that did not load, and `fetch` and XHR answers of 400 or more.
+Where the button shows (tester mode, staging hosts) the letter also carries the page's most recent errors and failed requests.
+By default it keeps 20 of each group.
+The `console` group is uncaught errors, rejections and `console.error`.
+The `network` group is resources that did not load, and `fetch` and XHR answers of 400 or more or with no answer.
+A failed request has the method, the address, the status, how long it took and the request id.
+The request id is the response header `x-request-id`, `cf-ray` or `x-vercel-id`, when the page can read it.
+The widget never sends a body, a header value other than the request id, or a cookie.
 So the agent sees what the tester's console saw.
 Ordinary visitors of a live site run none of this.
+
+The widget starts to record when the page loads.
+It then reads `GET /api/config` and applies the diagnostics settings of the mailbox, see [Settings](settings.md#diagnostics).
+A mailbox can turn a group off, and it sets how many entries the widget keeps.
+The server applies the same limits.
 
 The letter also carries the tester's last 10 steps on the page.
 These are the page opened, page changes, elements clicked with their short name and text, and fields changed with their name.
 So the agent sees how they got there.
 Typed text, chosen values and key presses are never recorded.
-Text inside `data-postbox-mask`, in a form field and in an editable element (`contenteditable`) is left out.
+The widget leaves out text inside `data-postbox-mask`, in a form field and in an editable element (`contenteditable`).
+It also leaves out text inside an element that matches a mask selector of the mailbox.
 
 ## Mark the problem
 
@@ -121,12 +132,17 @@ This means a JWT, an email address, or a token of 20 or more letters and digits.
 Slugs such as `reset-password`, numbers and UUIDs stay.
 
 In the screenshot, password fields, `autocomplete="cc-*"` fields and anything marked `data-postbox-mask` are covered.
+A mailbox can add CSS selectors, for example `.price` or `#iban`, see [Settings](settings.md#mask-selectors).
+The widget reads them before it takes the screenshot.
+Nothing in the settings turns the fixed masks off.
 The widget itself never appears in the screenshot.
 
 ## The panel
 
 The panel asks for consent once per browser, keeps an unsent note as a draft, and keeps it when a send fails.
 The consent text names everything in [What is sent](#what-is-sent), so a tester agrees to the whole letter.
+It names the days that the mailbox keeps images, and it shows the `notice` of the mailbox when there is one.
+The form shows the `notice` under the "Sent along" line.
 After a send it shows the letter number (`Letter #254`), so a tester can mention it to you.
 
 ## Content Security Policy

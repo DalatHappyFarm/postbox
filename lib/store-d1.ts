@@ -53,16 +53,23 @@ export function d1Store(db: D1Database): Store {
       await run("insert into submit_log (project_id, reporter_hash, ip_hash) values (?, ?, ?)", projectId, reporter, ip);
     },
     async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
+      // The days come from the mailbox settings: a value that is not a number in range means the default (the bound seconds).
+      // The time is bound too, so the cutoffs follow the same clock as the code. Parentheses: in SQLite || binds tighter than *.
+      const before = (days: string, lo: number, hi: number) => `strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || coalesce(case when json_type(p.settings, '$.privacy.${days}') in ('integer', 'real')
+        and json_extract(p.settings, '$.privacy.${days}') between ${lo} and ${hi} then json_extract(p.settings, '$.privacy.${days}') * 86400 end, ?) || ' seconds')`;
+      const now = new Date().toISOString();
       // One batch (one transaction): the keys are read before the delete (the attachment rows go with the letters).
-      const old = "select id from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < ? order by id limit ?";
-      const closed = [iso(closedAgeMs), limit];
+      const old = `select f.id from feedback f join projects p on p.id = f.project_id where f.status in ('done', 'wont_fix', 'duplicate')
+        and f.updated_at < ${before("closedLetterRetentionDays", 30, 730)} order by f.id limit ?`;
+      const closed = [now, closedAgeMs / 1000, limit];
       const [, keys, , rows] = await batch([
         st("delete from submit_log where created_at < ?", iso(logAgeMs)),
         st(`select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where f.id in (${old}) and f.images_purged_at is null
           union all select thumb_key from feedback where id in (${old}) and thumb_key is not null and images_purged_at is null`, ...closed, ...closed),
         st(`delete from feedback where id in (${old})`, ...closed),
         st(`select f.id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
-          where f.id in (select id from feedback where created_at < ? and images_purged_at is null and attachment_count > 0 order by id limit ?)`, iso(imageAgeMs), limit),
+          where f.id in (select f2.id from feedback f2 join projects p on p.id = f2.project_id where f2.created_at < ${before("imageRetentionDays", 1, 365)}
+            and f2.images_purged_at is null and f2.attachment_count > 0 order by f2.id limit ?)`, now, imageAgeMs / 1000, limit),
       ]);
       return collectImages(keys.results.map((r) => r.k), rows.results);
     },

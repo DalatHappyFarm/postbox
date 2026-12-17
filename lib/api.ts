@@ -4,13 +4,13 @@ import { blobStore, type BlobEnv, type BlobStore, type R2 } from "./blob.ts";
 import { clientIp, ipGroup } from "./ip.ts";
 import { CLOUDFLARE, type Platform } from "./platform.ts";
 import { readLimits, type Limits } from "./limits.ts";
-import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine } from "./context.ts";
+import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine, type LogCaps } from "./context.ts";
 import { sealSettings } from "./crypto-settings.ts";
 import { notifyNewLetter } from "./notify.ts";
 import { connectTelegram, telegramUpdate } from "./telegram.ts";
 import { MAX_ORIGINS, normalizeOrigin, originAllowed } from "./origins.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
-import { MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
+import { DEFAULT_SETTINGS, MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
 import { DbConflict, DbInvalid, type Project, type Row, type Store } from "./store.ts";
 import { d1Store } from "./store-d1.ts";
 import { pgStore, type Sql } from "./store-pg.ts";
@@ -27,7 +27,7 @@ const SOURCES = ["app", "web"];
 const LABEL = /^[a-z0-9-]{1,32}$/;
 const PLATFORMS = ["ios", "android", "web"];
 const BODY_SLACK = 64 * 1024; // meta fields and multipart framing on top of the images
-const MAX_META = 256 * 1024; // a full meta (note, 20 logs, 9 marks) is well under this; parsed only below it
+const MAX_META = 256 * 1024; // a full meta (note, 100 logs, 9 marks) is well under this; parsed only below it
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -206,12 +206,12 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   // Logged before the body is read, so malformed floods count too.
   await store.logSubmit(project.id, reporter, ipHash);
 
-  const p = await parseLetter(req, blobs, L, bad);
+  const p = await parseLetter(req, blobs, L, bad, S.diagnostics);
   if (p instanceof Response) return p;
 
-  // Retention promised to users: images go 90 days after the letter came in, handled letters 180 days after they were closed.
+  // Retention promised to users: each mailbox sets its days (settings.privacy); the ages here are for a mailbox that has no value.
   // ponytail: runs on submit, 200 letters per kind of work at most, so a mailbox with no new feedback keeps old data longer; move to a cron trigger if that matters.
-  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: 180 * DAY, imageAgeMs: 90 * DAY, limit: PRUNE_LIMIT });
+  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: DEFAULT_SETTINGS.privacy.closedLetterRetentionDays * DAY, imageAgeMs: DEFAULT_SETTINGS.privacy.imageRetentionDays * DAY, limit: PRUNE_LIMIT });
   // After the response. A failed delete leaves the letters unmarked, so the next submit tries again.
   if (keys.length && blobs) deps.wait(blobs.delete(keys).then(() => purged.length ? store.markPurged(purged) : undefined)
     .catch((e) => console.error("image purge failed:", e instanceof Error ? e.message : "unknown")));
@@ -227,7 +227,7 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
 type Letter = { b: Row; text: string; kind: string; f: Row; imgs: Img[]; thumb: Img | null };
 
 /** Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping. */
-async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response): Promise<Letter | Response> {
+async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps): Promise<Letter | Response> {
   // 2. Content-Length guard before parsing.
   const multipart = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data");
   const cl = req.headers.get("content-length");
@@ -319,7 +319,7 @@ async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad
     thumb = t;
   }
   if (imgs.length && !blobs) return bad(500, "misconfigured");
-  f.logs = cleanLogs(b.logs);
+  f.logs = cleanLogs(b.logs, diagnostics);
   f.marks = cleanMarks(b.marks, b.element);
   f.trail = cleanTrail(b.trail);
   return { b, text, kind, f, imgs, thumb };
@@ -516,13 +516,13 @@ async function remove(req: Request, blobs: BlobStore | null, store: Store) {
   const uniq = [...new Set(ids as number[])];
   const r = await store.deleteLetters(uniq);
   if (r.n !== uniq.length) return fail(404, "some ids do not exist");
-  // After the rows are gone: an image that fails to delete here still expires with the 90-day bucket rule.
+  // After the rows are gone: an image that fails to delete here still expires with the bucket rule (self-hosting.md, Image retention).
   if (r.keys.length && blobs) await blobs.delete(r.keys).catch((e: unknown) => console.error("image delete failed:", e instanceof Error ? e.message : "unknown"));
   return json({ deleted: r.n, back_to_unread: r.freed });
 }
 
 async function addLetter(req: Request, blobs: BlobStore | null, store: Store, L: Limits) {
-  const p = await parseLetter(req, blobs, L, fail);
+  const p = await parseLetter(req, blobs, L, fail, DEFAULT_SETTINGS.diagnostics); // the mailbox is not known yet
   if (p instanceof Response) return p;
   const slug = p.b.project;
   if (typeof slug !== "string") return fail(400, "project is required");

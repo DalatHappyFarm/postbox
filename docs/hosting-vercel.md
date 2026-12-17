@@ -44,8 +44,8 @@ Run the same command again after each update, see [Updating](self-hosting.md#upd
    Postbox serves every image through its API, so the bucket never needs to be public.
 3. Do not add a bucket policy that grants access to anyone else.
 
-Optional: add a lifecycle rule that expires every object after 90 days.
-It is a safety net, because Postbox already deletes images after 90 days, see [Image retention](self-hosting.md#image-retention).
+Optional: add a lifecycle rule that expires every object after the largest `imageRetentionDays` of your mailboxes (90 days by default).
+It is a safety net, because Postbox already deletes images after the days of each mailbox, see [Image retention](self-hosting.md#image-retention).
 
 ## 3. Add Vercel as an identity provider
 

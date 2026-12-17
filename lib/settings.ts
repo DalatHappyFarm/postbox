@@ -377,7 +377,7 @@ export function effectiveSettings(s: Settings, L: Limits): Effective {
 /** The part of the settings the widget may read (GET /api/config): never the channels, the origins or the rate limits. */
 export const publicConfig = (e: Effective) => ({
   form: e.form,
-  privacy: { maskSelectors: e.privacy.maskSelectors, notice: e.privacy.notice },
+  privacy: { maskSelectors: e.privacy.maskSelectors, notice: e.privacy.notice, imageRetentionDays: e.privacy.imageRetentionDays }, // the consent text names the days
   diagnostics: e.diagnostics,
   widget: e.widget,
   access: { allowAnonymous: e.access.allowAnonymous },

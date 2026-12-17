@@ -282,7 +282,7 @@ describe("postbox", () => {
     expect(notReady.calls.some((c) => c.init.method === "PATCH")).toBe(false);
   });
 
-  it("a photo that is gone (older than 90 days) is listed, not fatal, in the brief and its duplicates", async () => {
+  it("a photo that is gone (past the mailbox's image retention) is listed, not fatal, in the brief and its duplicates", async () => {
     const gone = (url: string) => /\/42\/attachments\/1$|\/43\/attachments\/0$/.test(url);
     const base = router();
     const h = harness((url, init) => (gone(url) ? Response.json({ error: "not found" }, { status: 404 }) : base(url, init)));
@@ -290,8 +290,8 @@ describe("postbox", () => {
     const p = (id: number, n: number, e: string) => join(h.dir, `postbox-${id}-${n}.${e}`);
     const lines = h.out[0].split("\n");
     expect(lines.filter((l) => l.startsWith("- image"))).toEqual([
-      `- image 1: ${p(42, 0, "png")}`, "- image 2: gone (images are deleted after 90 days)", `- image 3: ${p(42, 2, "jpg")}`,
-      "- image 1: gone (images are deleted after 90 days)",
+      `- image 1: ${p(42, 0, "png")}`, "- image 2: gone (images are deleted after the mailbox's image retention)", `- image 3: ${p(42, 2, "jpg")}`,
+      "- image 1: gone (images are deleted after the mailbox's image retention)",
     ]);
     await run(["brief", "42", "--json"], h.d);
     const [j] = JSON.parse(h.out[1]);
@@ -338,6 +338,20 @@ describe("postbox", () => {
       "- 3 s before sending, request: POST https://shop.test/api/cart: 500 Internal Server Error",
       "- 2 s before sending, request: GET https://cdn.test/x.json: no answer (TypeError: Failed to fetch)",
       "- 1 s before sending, resource: <img> did not load: https://shop.test/hero.jpg", "```"].join("\n"));
+  });
+
+  it("the brief shows how long a failed request took and its request id, when the letter has them", async () => {
+    const logs = [
+      { kind: "request", message: "Bad Gateway", method: "POST", url: "https://api.example.com/cart", status: 502, seconds_before: 3, duration_ms: 1234, request_id: "8a1b2c3d4e5f6789-SIN" },
+      { kind: "request", message: "timeout", method: "GET", url: "https://api.example.com/x", status: 0, seconds_before: 2, duration_ms: 8000 },
+      { kind: "request", message: "", method: "GET", url: "https://api.example.com/y", status: 500, seconds_before: 1, request_id: "req_1" },
+    ];
+    const h = harness(() => Response.json({ ...item, attachments: [], logs }));
+    await run(["show", "42"], h.d);
+    expect(h.out[0]).toContain(["## Page errors and failed requests (3)", "", "```",
+      "- 3 s before sending, request: POST https://api.example.com/cart: 502 Bad Gateway (1234 ms, request id 8a1b2c3d4e5f6789-SIN)",
+      "- 2 s before sending, request: GET https://api.example.com/x: no answer (timeout) (8000 ms)",
+      "- 1 s before sending, request: GET https://api.example.com/y: 500 (request id req_1)", "```"].join("\n"));
   });
 
   it("the brief lists the tester's last steps after the marks, each on one line in one fence, and the decision comes before the text", async () => {

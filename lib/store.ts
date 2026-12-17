@@ -41,7 +41,8 @@ export type Store = {
   logSubmit(projectId: number, reporter: string, ip: string): Promise<void>;
   /**
    * Housekeeping, at most `limit` letters per kind of work: drops submit log rows older than `logAgeMs`, deletes closed letters not
-   * touched for `closedAgeMs`, and picks letters older than `imageAgeMs` whose images are not deleted yet. `keys` are the R2 objects
+   * touched for the closedLetterRetentionDays of their mailbox, and picks letters older than its imageRetentionDays whose images are not
+   * deleted yet. `closedAgeMs` and `imageAgeMs` are the ages for a mailbox whose settings hold no valid value. `keys` are the R2 objects
    * to delete; `purged` are the picked letters, to hand to `markPurged` once that delete worked.
    */
   prune(p: { logAgeMs: number; closedAgeMs: number; imageAgeMs: number; limit: number }): Promise<{ keys: string[]; purged: number[] }>;

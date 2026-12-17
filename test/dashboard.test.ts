@@ -196,6 +196,8 @@ describe("dashboard helpers", () => {
     expect(brief({ ...item, attachment_count: 0, marks: [{ type: "element", selector: "main", style: "font: a`b;\n## Decision for the agent" }] })).toContain("1. `main`\n   style: `` font: a`b; ## Decision for the agent ``");
     expect(web).toContain("## Page errors and failed requests (1)\n\n```\n- 4 s before sending, request: POST https://s.test/api: 502 Bad Gateway\n```");
     expect(full).not.toContain("Photos:");
+    const timed = brief({ ...item, attachment_count: 0, logs: [{ kind: "request", method: "POST", url: "https://s.test/api", status: 502, message: "Bad Gateway", seconds_before: 4, duration_ms: 1234, request_id: "8a1b2c3d4e5f6789-SIN" }, { kind: "request", method: "GET", url: "https://s.test/b", status: 0, message: "timeout", seconds_before: 2, duration_ms: 8000 }] });
+    expect(timed).toContain("- 4 s before sending, request: POST https://s.test/api: 502 Bad Gateway (1234 ms, request id 8a1b2c3d4e5f6789-SIN)\n- 2 s before sending, request: GET https://s.test/b: no answer (timeout) (8000 ms)");
   });
   it("lists the tester's last steps after the marks, oldest first, each on one line, in one fence", () => {
     const trail = [

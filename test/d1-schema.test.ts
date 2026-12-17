@@ -61,9 +61,9 @@ describe.skipIf(PG)("D1 schema", () => {
 
   it("keeps the JSON columns to their size and shape limits", async () => {
     const entry = { kind: "error", message: "m", seconds_before: 1 };
-    await q(`update feedback set logs = ${json(Array(20).fill(entry))}, marks = ${json(Array(9).fill({ selector: "a" }))}, trail = ${json(Array(10).fill(entry))}, element = ${json({ selector: "a" })} where id = 1`);
-    await bad(`update feedback set logs = ${json(Array(21).fill(entry))} where id = 1`);
-    await bad(`update feedback set logs = ${json([{ message: "x".repeat(80_001) }])} where id = 1`);
+    await q(`update feedback set logs = ${json(Array(100).fill(entry))}, marks = ${json(Array(9).fill({ selector: "a" }))}, trail = ${json(Array(10).fill(entry))}, element = ${json({ selector: "a" })} where id = 1`);
+    await bad(`update feedback set logs = ${json(Array(101).fill(entry))} where id = 1`);
+    await bad(`update feedback set logs = ${json([{ message: "x".repeat(400_001) }])} where id = 1`);
     await bad(`update feedback set logs = '{"a":1}' where id = 1`);
     await bad(`update feedback set marks = ${json(Array(10).fill({ selector: "a" }))} where id = 1`);
     await bad(`update feedback set marks = ${json([{ selector: "x".repeat(60_001) }])} where id = 1`);
