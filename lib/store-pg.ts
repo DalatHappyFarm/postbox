@@ -37,16 +37,21 @@ export function pgStore(raw: Sql): Store {
     },
     async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
       await sql`delete from submit_log where created_at < now() - make_interval(secs => ${secs(logAgeMs)}::float8)`;
+      // The days come from the mailbox settings: the strict, silent jsonpath filter yields a value only for a number in range (not for "30" or [30]), so a bad one means the default.
       // One statement: the keys are read from the same snapshot as the delete (the attachment rows go with the letters).
       const [closed] = await sql`with old as (
-          select id, thumb_key from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < now() - make_interval(secs => ${secs(closedAgeMs)}::float8)
-          order by id limit ${limit}),
+          select f.id, f.thumb_key from feedback f join projects p on p.id = f.project_id
+          where f.status in ('done', 'wont_fix', 'duplicate')
+            and f.updated_at < now() - make_interval(secs => coalesce(jsonb_path_query_first(p.settings, 'strict $.privacy.closedLetterRetentionDays ? (@ >= 30 && @ <= 730)', '{}', true)::float8 * 86400, ${secs(closedAgeMs)}::float8))
+          order by f.id limit ${limit}),
         keys as (select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where a.feedback_id in (select id from old) and f.images_purged_at is null
           union all select thumb_key from feedback where id in (select id from old) and thumb_key is not null and images_purged_at is null),
         gone as (delete from feedback where id in (select id from old) returning 1)
         select coalesce((select json_agg(k) from keys), '[]'::json) as keys`;
       const rows = await sql`select f.id::int as id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
-        where f.id in (select id from feedback where created_at < now() - make_interval(secs => ${secs(imageAgeMs)}::float8) and images_purged_at is null and attachment_count > 0 order by id limit ${limit})`;
+        where f.id in (select f2.id from feedback f2 join projects p on p.id = f2.project_id
+          where f2.created_at < now() - make_interval(secs => coalesce(jsonb_path_query_first(p.settings, 'strict $.privacy.imageRetentionDays ? (@ >= 1 && @ <= 365)', '{}', true)::float8 * 86400, ${secs(imageAgeMs)}::float8))
+            and f2.images_purged_at is null and f2.attachment_count > 0 order by f2.id limit ${limit})`;
       return collectImages(closed.keys, rows);
     },
     async markPurged(ids) {

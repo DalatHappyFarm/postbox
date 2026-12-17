@@ -10,7 +10,7 @@ import { notifyNewLetter } from "./notify.ts";
 import { connectTelegram, telegramUpdate } from "./telegram.ts";
 import { MAX_ORIGINS, normalizeOrigin, originAllowed } from "./origins.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
-import { MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
+import { DEFAULT_SETTINGS, MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
 import { DbConflict, DbInvalid, type Project, type Row, type Store } from "./store.ts";
 import { d1Store } from "./store-d1.ts";
 import { pgStore, type Sql } from "./store-pg.ts";
@@ -209,9 +209,9 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   const p = await parseLetter(req, blobs, L, bad);
   if (p instanceof Response) return p;
 
-  // Retention promised to users: images go 90 days after the letter came in, handled letters 180 days after they were closed.
+  // Retention promised to users: each mailbox sets its days (settings.privacy); the ages here are for a mailbox that has no value.
   // ponytail: runs on submit, 200 letters per kind of work at most, so a mailbox with no new feedback keeps old data longer; move to a cron trigger if that matters.
-  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: 180 * DAY, imageAgeMs: 90 * DAY, limit: PRUNE_LIMIT });
+  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: DEFAULT_SETTINGS.privacy.closedLetterRetentionDays * DAY, imageAgeMs: DEFAULT_SETTINGS.privacy.imageRetentionDays * DAY, limit: PRUNE_LIMIT });
   // After the response. A failed delete leaves the letters unmarked, so the next submit tries again.
   if (keys.length && blobs) deps.wait(blobs.delete(keys).then(() => purged.length ? store.markPurged(purged) : undefined)
     .catch((e) => console.error("image purge failed:", e instanceof Error ? e.message : "unknown")));
@@ -516,7 +516,7 @@ async function remove(req: Request, blobs: BlobStore | null, store: Store) {
   const uniq = [...new Set(ids as number[])];
   const r = await store.deleteLetters(uniq);
   if (r.n !== uniq.length) return fail(404, "some ids do not exist");
-  // After the rows are gone: an image that fails to delete here still expires with the 90-day bucket rule.
+  // After the rows are gone: an image that fails to delete here still expires with the bucket rule (self-hosting.md, Image retention).
   if (r.keys.length && blobs) await blobs.delete(r.keys).catch((e: unknown) => console.error("image delete failed:", e instanceof Error ? e.message : "unknown"));
   return json({ deleted: r.n, back_to_unread: r.freed });
 }
