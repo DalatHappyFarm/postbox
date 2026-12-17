@@ -2,6 +2,7 @@
 // lib/store-pg.ts (Postgres, Neon) and lib/store-d1.ts (Cloudflare D1). Rows serialize to the same JSON on both: timestamps as
 // ISO text with milliseconds (`2026-12-03T01:02:03.456Z`), ids as numbers, flags as booleans, arrays and objects parsed.
 import type { Log, Mark, Step } from "./context.ts";
+import type { Settings } from "./settings.ts";
 
 export type Row = Record<string, any>;
 
@@ -10,7 +11,8 @@ export class DbConflict extends Error {}
 /** A check constraint or a trigger refused the value (too many labels, a duplicate in another project). */
 export class DbInvalid extends Error {}
 
-export type Project = { id: number; slug: string; name: string; allowed_origins: string[] };
+/** `settings` is parsed, with the defaults filled in (lib/settings.ts). */
+export type Project = { id: number; slug: string; name: string; settings: Settings };
 export type LetterInsert = {
   project_id: number; kind: string; text: string; screen: string | null; app_version: string | null; build: string | null; platform: string | null;
   device: string | null; os: string | null; locale: string | null; url: string | null; reporter_hash: string | null; source: "app" | "web";
@@ -80,7 +82,12 @@ export type Store = {
   devices(): Promise<Row[]>;
   /** Signs the phone out; false when it does not exist. */
   deleteDevice(id: number): Promise<boolean>;
+  /** Writes the allowed_origins column and settings.access.allowedOrigins together. */
   setOrigins(slug: string, origins: string[]): Promise<Row | null>;
+  /** The mailbox's settings as stored (secrets still sealed), defaults filled in; null when the mailbox does not exist. */
+  settings(slug: string): Promise<Settings | null>;
+  /** Replaces the document, and the allowed_origins column with its origins; false when the mailbox does not exist. */
+  setSettings(slug: string, doc: Settings): Promise<boolean>;
   /** Throws DbConflict when the slug exists. */
   createProject(slug: string, name: string, publicKey: string): Promise<void>;
   /** Takes the notification slot of a mailbox when none was taken in the last `quietMs`. */

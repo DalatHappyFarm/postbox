@@ -1,5 +1,6 @@
 // Postgres backend of the Store (Neon over HTTP; PGlite in tests). `sql` is a tagged template with Postgres syntax.
 import { DbConflict, DbInvalid, collectImages, likeEscape, type Row, type Store } from "./store.ts";
+import { parseStored } from "./settings.ts";
 
 export type Sql = (s: TemplateStringsArray, ...v: unknown[]) => Promise<Row[]>;
 
@@ -18,8 +19,8 @@ export function pgStore(raw: Sql): Store {
 
   return {
     async projectByKey(key) {
-      const [row] = await sql`select id::int as id, slug, name, allowed_origins from projects where public_key = ${key}`;
-      return (row as any) ?? null;
+      const [row] = await sql`select id::int as id, slug, name, allowed_origins, settings from projects where public_key = ${key}`;
+      return row ? { id: row.id, slug: row.slug, name: row.name, settings: parseStored(row.settings, row.allowed_origins) } : null;
     },
     async projectBySlug(slug) {
       const [row] = await sql`select id::int as id, slug from projects where slug = ${slug}`;
@@ -231,9 +232,21 @@ export function pgStore(raw: Sql): Store {
       return (await sql`delete from devices where id = ${id} returning id`).length > 0;
     },
     async setOrigins(slug, origins) {
-      const [row] = await sql`update projects set allowed_origins = array(select jsonb_array_elements_text(${JSON.stringify(origins)}::jsonb))
+      const list = JSON.stringify(origins);
+      const [row] = await sql`update projects set allowed_origins = array(select jsonb_array_elements_text(${list}::jsonb)),
+          settings = jsonb_set(settings, '{access}', coalesce(settings -> 'access', '{}'::jsonb) || jsonb_build_object('allowedOrigins', ${list}::jsonb))
         where slug = ${slug} returning slug, name, public_key, allowed_origins, created_at`;
       return row ?? null;
+    },
+    async settings(slug) {
+      const [row] = await sql`select allowed_origins, settings from projects where slug = ${slug}`;
+      return row ? parseStored(row.settings, row.allowed_origins) : null;
+    },
+    async setSettings(slug, doc) {
+      const rows = await sql`update projects set settings = ${JSON.stringify(doc)}::jsonb,
+          allowed_origins = array(select jsonb_array_elements_text(${JSON.stringify(doc.access.allowedOrigins)}::jsonb))
+        where slug = ${slug} returning id`;
+      return rows.length > 0;
     },
     async createProject(slug, name, publicKey) {
       await sql`insert into projects (slug, name, public_key) values (${slug}, ${name}, ${publicKey})`;
