@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { QUIET_MINUTES } from "../lib/notify.ts";
+import { DEFAULT_SETTINGS } from "../lib/settings.ts";
 import { letterKeyboard, letterText } from "../lib/telegram.ts";
 import { setup } from "./helpers.ts";
 
+const QUIET_MINUTES = DEFAULT_SETTINGS.notify.quietMinutes;
 const TG = { TELEGRAM_BOT_TOKEN: "123:abc", TELEGRAM_CHAT_ID: "42" };
 
 describe("letter messages", () => {
@@ -69,7 +70,7 @@ describe("notifications on submit", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect((await t.submit({ text: "still stored" })).status).toBe(201);
     await t.settle();
-    expect(log).toHaveBeenCalledWith("notify failed:", "telegram sendMessage answered 401");
+    expect(log).toHaveBeenCalledWith("notify failed:", "instance telegram: telegram sendMessage answered 401");
     expect(JSON.stringify(log.mock.calls)).not.toContain("123:abc");
     log.mockRestore();
   });
