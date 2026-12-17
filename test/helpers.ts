@@ -4,7 +4,7 @@ import { handle, type Deps, type Env, type R2 } from "../lib/api.ts";
 import { d1Store } from "../lib/store-d1.ts";
 import { pgStore, type Sql } from "../lib/store-pg.ts";
 import type { Row, Store } from "../lib/store.ts";
-import { openD1 } from "./d1-shim.ts";
+import { openD1 } from "../lib/d1-sqlite.ts";
 
 export const TOKEN = "test-admin-token";
 

@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyMigrations } from "../lib/migrate.ts";
 import { DbInvalid } from "../lib/store.ts";
-import { openD1 } from "./d1-shim.ts";
+import { openD1 } from "../lib/d1-sqlite.ts";
 import { PG, setup } from "./helpers.ts";
 
 // The thread of a letter: `events` of GET /api/feedback/:id, one per write that changed the status, the note or the agent's note.

@@ -84,7 +84,7 @@ The kit and the web widget ask the tester for consent once.
 When the panel opens, each reads `GET /api/limits`: no note, image, id or page path goes with it, only what every request shows (the IP address, the browser headers, the origin of the page).
 The letter, the images and the id are sent only when the tester taps Send.
 
-Postbox deletes the images of a letter from R2 90 days after the letter came in, whatever its status.
+Postbox deletes the images of a letter from its image storage (R2 or an S3 bucket) 90 days after the letter came in, whatever its status.
 The letter stays, and a brief shows the image as gone.
 Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, 180 days after it was closed.
 Both run when a tester sends a letter, see [Self-hosting](self-hosting.md#image-retention).

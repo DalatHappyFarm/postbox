@@ -1,0 +1,6 @@
+.git
+node_modules
+packages
+docs
+test
+.github
