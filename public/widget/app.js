@@ -115,6 +115,7 @@ h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .x:hover { background: var(--soft); color: var(--fg); }
 .body { padding: 8px 18px 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 .body p { margin: 0; }
+.body > * { flex-shrink: 0; } /* a long form scrolls; it does not squeeze the screenshot */
 
 .kinds { display: flex; gap: 2px; margin: 0; padding: 2px; border: 0; border-radius: 10px; background: var(--soft); min-width: 0; }
 .kinds label { flex: 1; position: relative; }
