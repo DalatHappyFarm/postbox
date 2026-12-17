@@ -331,8 +331,9 @@ export function brief(i) {
 
 /** What happened, for an entry of `logs` (the page's recent errors and failed requests, from the web widget). */
 export function logWhat(e) {
+  const took = [Number.isInteger(e.duration_ms) ? `${e.duration_ms} ms` : "", e.request_id ? `request id ${e.request_id}` : ""].filter(Boolean).join(", ");
   return e.kind === "request"
-    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}`
+    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}${took ? ` (${took})` : ""}`
     : e.kind === "resource" ? `${e.message}${e.url ? `: ${e.url}` : ""}`
     : `${e.message}${e.source ? ` at ${e.source}` : ""}`;
 }

@@ -114,7 +114,7 @@ export type Item = {
   /** Web widget: the page's recent errors and failed requests, the parts of the page the tester marked and their last steps before sending (detail only). */
   logs?: Log[] | null; marks?: Mark[] | null; trail?: Step[] | null;
 };
-export type Log = { kind: string; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number };
+export type Log = { kind: string; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number; duration_ms?: number; request_id?: string };
 export type Step = { kind: "load" | "navigate" | "click" | "change"; name?: string; text?: string; url?: string; seconds_before: number };
 export type Mark = { type: "element" | "area"; selector: string; html?: string; text?: string; style?: string; rect?: { x: number; y: number; w: number; h: number } };
 
@@ -153,8 +153,9 @@ export function stepLine(s: Step): string {
 
 /** One line per entry: "3 s before sending, request: GET https://shop.test/api/cart: 500 Internal Server Error". */
 export function logLine(e: Log): string {
+  const took = [Number.isInteger(e.duration_ms) ? `${e.duration_ms} ms` : "", e.request_id ? `request id ${e.request_id}` : ""].filter(Boolean).join(", ");
   const what = e.kind === "request"
-    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}`
+    ? `${e.method || "GET"} ${e.url || ""}: ${e.status ? `${e.status}${e.message ? ` ${e.message}` : ""}` : `no answer${e.message ? ` (${e.message})` : ""}`}${took ? ` (${took})` : ""}`
     : e.kind === "resource" ? `${e.message}${e.url ? `: ${e.url}` : ""}`
     : `${e.message}${e.source ? ` at ${e.source}` : ""}`;
   return line(`${e.seconds_before} s before sending, ${e.kind}: ${what}`);
