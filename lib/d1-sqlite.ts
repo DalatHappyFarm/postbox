@@ -1,4 +1,5 @@
 // A stand-in for the D1 binding on Node's built-in SQLite, with the part of the D1 API that lib/store-d1.ts uses.
+// The tests use it in memory, and the Node entry (server/node.ts) uses it on a file (SQLITE_PATH).
 // It follows real D1 where it matters: all() gives { results }, run() gives { meta: { changes, last_row_id } }, a batch is one
 // transaction that rolls back on the first error, foreign keys are on, a statement binds at most 100 values and bind() refuses
 // undefined and booleans, and errors start with "D1_ERROR".
@@ -8,10 +9,25 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 const MAX_PARAMS = 100;
 
-export function openD1(dir = new URL("../db/d1", import.meta.url).pathname) {
-  const sqlite = new DatabaseSync(":memory:");
+/** Opens `file` (or a fresh memory database) and applies the migrations in `dir` that it has not seen, in order. */
+export function openD1(dir = new URL("../db/d1", import.meta.url).pathname, file = ":memory:") {
+  const sqlite = new DatabaseSync(file);
   sqlite.exec("pragma foreign_keys = on");
-  for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) sqlite.exec(readFileSync(join(dir, f), "utf8"));
+  if (file !== ":memory:") sqlite.exec("pragma journal_mode = wal");
+  sqlite.exec("create table if not exists schema_migrations (name text primary key)");
+  const done = new Set(sqlite.prepare("select name from schema_migrations").all().map((r) => r.name));
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) {
+    if (done.has(f)) continue;
+    sqlite.exec("begin"); // a failed file leaves nothing behind
+    try {
+      sqlite.exec(readFileSync(join(dir, f), "utf8"));
+      sqlite.prepare("insert into schema_migrations (name) values (?)").run(f);
+      sqlite.exec("commit");
+    } catch (e) {
+      sqlite.exec("rollback");
+      throw e;
+    }
+  }
   const counter = { statements: 0 };
 
   const wrap = <T>(f: () => T): T => {
@@ -33,7 +49,12 @@ export function openD1(dir = new URL("../db/d1", import.meta.url).pathname) {
   };
 
   class Statement {
-    constructor(readonly sql: string, readonly params: unknown[] = []) {}
+    readonly sql: string;
+    readonly params: unknown[];
+    constructor(sql: string, params: unknown[] = []) { // no parameter properties: Node's type stripping (server/node.ts) refuses them
+      this.sql = sql;
+      this.params = params;
+    }
     bind(...params: unknown[]) {
       if (params.length > MAX_PARAMS) throw new Error(`D1_ERROR: too many SQL variables (${params.length} > ${MAX_PARAMS})`);
       for (const p of params) if (p === undefined || typeof p === "boolean") throw new Error(`D1_TYPE_ERROR: Type '${typeof p}' not supported for value '${p}'`);
