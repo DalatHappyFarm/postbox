@@ -5,8 +5,8 @@ A mailbox keeps all of them in one JSON document.
 
 [Back to the README](../README.md) · [All docs](README.md) · [API](api.md) · [Design spec](design/configurable-mailbox-spec.md)
 
-Today you read and write the document through the API, see [Read and write settings](#read-and-write-settings).
-The server stores and checks every setting now.
+You edit the document in the dashboard, through the API, with the CLI, or as code, see [Edit settings](#edit-settings).
+The server stores and checks every setting.
 The allowed origins and the rate limits already change what the server does, and `GET /api/config` already serves the parts that the widget reads.
 The notify channels and the quiet spell work now, see [Notifications](notifications.md).
 The other settings take effect as the features that read them ship: the form fields, the retention days and the diagnostics.
@@ -29,10 +29,36 @@ The server also does this for a document that you saved before the instance limi
 Some privacy rules sit in code, and no setting turns them off.
 The widget always masks password fields and card fields in the screenshot, and everything inside `data-postbox-mask`.
 
-## Read and write settings
+## Edit settings
+
+There are four ways to edit the same document.
+Each way needs the admin token, and the agent token gets 403.
+Each way sends the whole document, and the server checks it as one: a document with an error stores nothing.
+
+### In the dashboard
+
+Open the Settings of a mailbox in one of these ways:
+
+- Choose **Mailbox settings** in the mailbox menu of the filter bar, then the mailbox.
+- Select the sliders button in the top bar. It opens the Settings of the mailbox that is selected, or asks which mailbox.
+- Press `g` then `s`.
+
+The page has one tab for each section: Form, Access, Privacy, Diagnostics, Notify and Widget.
+You can change values on all tabs, then select **Save settings** (or press `Ctrl+Enter` or `Cmd+Enter`).
+**Discard** goes back to the saved document.
+The page keeps your changes when you change tab, and asks before it drops them.
+
+- On the Form tab, the arrow buttons move a field up or down, and the form shows the fields in that order.
+  A built-in field cannot be removed: set its mode to Hidden.
+  You can add up to 10 custom fields.
+- A secret shows **Set** or **Not set**, and never its value.
+  **Replace** takes a new value, and **Clear** removes the value. Both take effect when you save.
+- When the server refuses the document, the page shows the message at the field that it names, and opens the tab of that field.
+  A message that names no field shows at the bottom of the page.
+
+### Through the API
 
 Both routes need the admin token.
-The agent token gets 403.
 
 ```sh
 curl -H "Authorization: Bearer $ADMIN_TOKEN" https://<your-postbox>/api/projects/<slug>/settings
@@ -51,6 +77,38 @@ curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: applicatio
 
 The document has a `version` (now 1).
 Leave it out or send 1.
+
+### With the CLI
+
+```sh
+postbox settings get my-site                                  # one "path = value" line for each setting
+postbox settings set my-site privacy.imageRetentionDays 30    # change one setting
+postbox settings export my-site settings.json                 # the document, in a file
+postbox settings import my-site settings.json                 # replace the settings with the file
+```
+
+The commands do the `GET` and `PUT` of the API for you.
+`set` reads the document, changes one value and sends the whole document back.
+The paths, the value rules and the exit codes are in [CLI](cli.md#settings-commands).
+
+### Settings as code
+
+To keep the settings of a mailbox in git, export them and commit the file:
+
+```sh
+postbox settings export my-site settings/my-site.json
+```
+
+To change them, edit the file, review the change as for any code, and import it:
+
+```sh
+postbox settings import my-site settings/my-site.json
+```
+
+The export holds no secret value: each secret shows as `{ "set": true }` or `{ "set": false }`.
+An import into the same mailbox keeps the secrets that are set, and so the file is safe to commit.
+For another mailbox, or a new one, put the plain value in place of each `{ "set": true }`, in a copy that is not in git.
+Import with a `{ "set": true }` for a secret that the mailbox does not have is an error.
 
 ## Form
 
