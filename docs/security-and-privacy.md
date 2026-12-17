@@ -25,6 +25,10 @@ How Postbox protects your data and your testers' data, what it stores, and how l
 - The secrets in the mailbox settings (channel tokens, webhook URLs) are write-only.
   The API says whether a secret is set and never returns it.
   The database holds it sealed with AES-GCM and the instance key `SETTINGS_KEY`, see [Settings](settings.md#secrets).
+- A notification channel sends the new letter to a service that you chose: Telegram, Slack or a webhook of your own.
+  Every URL must be `https`, Postbox does not follow a redirect, and each request stops after 10 seconds.
+  A webhook with a `secret` carries a signature that the receiver can check, see [Notifications](notifications.md#check-the-signature).
+  A failure in the log has the channel id and the HTTP status, never a URL or a token.
 - "Sign in on your phone" (the phone button in the dashboard header) shows a QR code with a one-time code, not a token.
   The code works once, for 5 minutes, and the server keeps only its hash.
   The phone trades it for a device token of its own and removes the code from the address bar.
@@ -84,4 +88,5 @@ Postbox deletes the images of a letter from R2 90 days after the letter came in,
 The letter stays, and a brief shows the image as gone.
 Postbox deletes a closed letter (Done, Won't fix or Duplicate), with its images, 180 days after it was closed.
 Both run when a tester sends a letter, see [Self-hosting](self-hosting.md#image-retention).
+A notification channel sends the text of the letter, the screen, the platform and a link to the letter, never the images.
 Mention in-app feedback and attached photos in your own privacy policy.

@@ -8,7 +8,8 @@ A mailbox keeps all of them in one JSON document.
 Today you read and write the document through the API, see [Read and write settings](#read-and-write-settings).
 The server stores and checks every setting now.
 The allowed origins and the rate limits already change what the server does, and `GET /api/config` already serves the parts that the widget reads.
-The other settings take effect as the features that read them ship: the form fields, the retention days, the diagnostics and the channels.
+The notify channels and the quiet spell work now, see [Notifications](notifications.md).
+The other settings take effect as the features that read them ship: the form fields, the retention days and the diagnostics.
 
 ## The three layers
 
@@ -116,7 +117,7 @@ Postbox never sends bodies, headers or cookies.
 
 | Setting | Default | Limit |
 |---|---|---|
-| `quietMinutes` | 10 | 0 to 1440. After a message, the mailbox sends the next one only when this time has passed |
+| `quietMinutes` | 10 | 0 to 1440. After a message, the mailbox sends the next one only when this time has passed. With 0, every letter sends a message |
 | `channels` | `[]` | At most 5 |
 
 Every channel has an `id` (`^[a-z0-9-]{1,32}$`, unique in the mailbox), a `type` and `enabled` (default `true`).
@@ -126,11 +127,16 @@ The fields marked with * are secrets.
 
 | Type | Fields | Message |
 |---|---|---|
-| `telegram` | `botToken`*, `chatId`* | The Telegram message, see [Telegram](telegram.md) |
+| `telegram` | `botToken`*, `chatId`* | The Telegram message of the mailbox's own bot, see [Telegram](telegram.md) |
 | `slack` | `webhookUrl`* (an `https` URL) | A Slack message with a link to the letter |
 | `webhook` | `url` (an `https` URL), `secret`* | A JSON `letter.created` event. With a `secret`, it carries a HMAC-SHA256 signature in the header `Postbox-Signature` |
 
+A message goes to every enabled channel.
+One channel that fails does not stop the others.
+Every request has a timeout of 10 seconds and does not follow redirects.
 The instance variables `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` stay the default channel of a mailbox that has no channels.
+A mailbox that has channels does not use them.
+See [Notifications](notifications.md) for the messages, the webhook event and how a receiver checks its signature.
 
 ## Widget
 

@@ -10,13 +10,31 @@ With both Telegram secrets set (`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`), Po
 This covers letters from the kit and from the web widget.
 Letters you add yourself stay quiet.
 
-Each mailbox sends at most one message per 10 minutes.
+Each mailbox sends at most one message per quiet spell, 10 minutes by default.
 A test session that sends ten letters gives one message with the first letter and the unread count.
 The next message comes after a quiet spell.
+The setting `notify.quietMinutes` of the mailbox changes the length, see [Notifications](notifications.md#quiet-spell).
 
 The message is plain text, so nothing a tester types can add formatting or links.
 It carries no photos (Open in Postbox shows them).
 The line of a web letter shows how many parts of the page the tester marked, for example `Bug · /checkout · web · 2 marks`.
+
+## The instance bot and a bot for one mailbox
+
+Postbox knows two kinds of Telegram bot:
+
+- **The instance bot** is the one in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+  A mailbox that has no channels uses it.
+  It is the only bot that Postbox listens to, so only this bot can decide letters from the chat (next section).
+- **A bot for one mailbox** is a `telegram` channel in the settings of that mailbox, with its own `botToken` and `chatId`, see [Notifications](notifications.md).
+  Use it to send the letters of one mailbox to another chat, for example the chat of a client's team.
+  Both values are secrets, sealed with `SETTINGS_KEY`.
+
+A message of a mailbox bot has the same text and an "Open in Postbox" button.
+It has no "Won't fix" and "Next unread" buttons and no hint to reply, because Postbox does not receive the answers of that bot.
+A mailbox channel that uses the same bot token and chat id as the instance bot keeps the buttons and the reply.
+
+A mailbox with channels does not use the instance bot, unless one of its channels is that bot.
 
 ## Decide from the chat
 
@@ -41,7 +59,8 @@ Only you are listened to: the private chat in `TELEGRAM_CHAT_ID`, and only messa
 Postbox ignores everyone else.
 
 Postbox sends the message after the response (`waitUntil`), so it never slows a submit.
-A Telegram failure is only logged, without the token.
+A Telegram failure is only logged, without the token: the line has the channel and the HTTP status.
+Every request has a timeout of 10 seconds.
 
 ## Set it up
 
