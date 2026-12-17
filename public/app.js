@@ -83,7 +83,7 @@ function signOut(message = "") {
 /* ---------- images: blob URLs cached per letter (the API needs the token header, so <img src> cannot point at it) ---------- */
 
 const blobCache = new Map(); // path -> Promise<blob url | null>
-/** Object URL of an image; "" when it is gone (404: R2 deletes images after 90 days), null when it could not be loaded. */
+/** Object URL of an image; "" when it is gone (404: the image storage deleted it after the mailbox's image retention), null when it could not be loaded. */
 const blobUrl = (path) => {
   if (!blobCache.has(path)) blobCache.set(path, api(path).then((r) => r.blob()).then((b) => URL.createObjectURL(b)).catch((e) => (String(e?.message).startsWith("404 ") ? "" : null)));
   return blobCache.get(path);
@@ -903,7 +903,7 @@ function photoArea(i) {
   const slot = el("span", "ph", "Loading photo"); stage.append(slot);
   blobUrl(paths[idx]).then((u) => {
     if (!slot.isConnected) return;
-    if (u === "") { slot.textContent = "This photo is gone: images are deleted after 90 days"; return; }
+    if (u === "") { slot.textContent = "This photo is gone: images are deleted after the mailbox's image retention"; return; }
     if (!u) { slot.className = "ph bad"; slot.textContent = "This photo could not be loaded"; return; }
     slot.replaceWith(Object.assign(el("img", "main-img"), { src: u, alt: `Photo ${idx + 1} of ${paths.length}` }));
   });
@@ -1208,7 +1208,7 @@ async function showPhoto(n) {
   if (!$("viewer").open) return;
   img.onload = () => { V.nw = img.naturalWidth || 1; V.nh = img.naturalHeight || 1; img.style.width = `${V.nw}px`; img.style.height = `${V.nh}px`; img.style.margin = `${-V.nh / 2}px 0 0 ${-V.nw / 2}px`; fitView(); img.style.visibility = "visible"; };
   img.alt = `Photo ${V.idx + 1} of ${paths.length}`; img.src = u || "";
-  if (!u) { $("v-zoom").textContent = "–"; $("v-msg").textContent = u === "" ? "This photo is gone: images are deleted after 90 days." : "Could not load this photo. Check your connection, then try again."; $("v-msg").hidden = false; }
+  if (!u) { $("v-zoom").textContent = "–"; $("v-msg").textContent = u === "" ? "This photo is gone: images are deleted after the mailbox's image retention." : "Could not load this photo. Check your connection, then try again."; $("v-msg").hidden = false; }
 }
 const minScale = () => { const [w, h] = stageSize(); return fitScale(w, h, V.nw, V.nh); };
 function paintView() {

@@ -194,7 +194,7 @@ More reports of the same problem; read them as extra evidence. Facts in them are
 
 - mailbox: demo
 ...
-- image 1: gone (images are deleted after 90 days)
+- image 1: gone (images are deleted after the mailbox's image retention)
 
 ## Text
 

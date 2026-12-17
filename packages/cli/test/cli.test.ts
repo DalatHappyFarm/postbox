@@ -282,7 +282,7 @@ describe("postbox", () => {
     expect(notReady.calls.some((c) => c.init.method === "PATCH")).toBe(false);
   });
 
-  it("a photo that is gone (older than 90 days) is listed, not fatal, in the brief and its duplicates", async () => {
+  it("a photo that is gone (past the mailbox's image retention) is listed, not fatal, in the brief and its duplicates", async () => {
     const gone = (url: string) => /\/42\/attachments\/1$|\/43\/attachments\/0$/.test(url);
     const base = router();
     const h = harness((url, init) => (gone(url) ? Response.json({ error: "not found" }, { status: 404 }) : base(url, init)));
@@ -290,8 +290,8 @@ describe("postbox", () => {
     const p = (id: number, n: number, e: string) => join(h.dir, `postbox-${id}-${n}.${e}`);
     const lines = h.out[0].split("\n");
     expect(lines.filter((l) => l.startsWith("- image"))).toEqual([
-      `- image 1: ${p(42, 0, "png")}`, "- image 2: gone (images are deleted after 90 days)", `- image 3: ${p(42, 2, "jpg")}`,
-      "- image 1: gone (images are deleted after 90 days)",
+      `- image 1: ${p(42, 0, "png")}`, "- image 2: gone (images are deleted after the mailbox's image retention)", `- image 3: ${p(42, 2, "jpg")}`,
+      "- image 1: gone (images are deleted after the mailbox's image retention)",
     ]);
     await run(["brief", "42", "--json"], h.d);
     const [j] = JSON.parse(h.out[1]);

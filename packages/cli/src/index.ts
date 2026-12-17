@@ -160,7 +160,7 @@ export function logLine(e: Log): string {
     : `${e.message}${e.source ? ` at ${e.source}` : ""}`;
   return line(`${e.seconds_before} s before sending, ${e.kind}: ${what}`);
 }
-/** Downloaded image paths in display order, and the positions whose image is gone (R2 deletes images after 90 days). */
+/** Downloaded image paths in display order, and the positions whose image is gone (the image storage deletes them after the mailbox's image retention). */
 type Photos = { photos: string[]; missing_photos: number[] };
 /** `postbox brief --json` / `claim --json`: the letter, its photo paths and the full duplicates with their paths. */
 export type Brief = Omit<Item, "duplicates"> & Photos & { duplicates: (Omit<Item, "duplicates"> & Photos)[] };
@@ -184,7 +184,7 @@ function decision(i: Omit<Item, "duplicates">, top: boolean): string[] {
 function one(i: Omit<Item, "duplicates">, ph: Photos, heading: string, intro: string[] = [], top = false): string[] {
   let k = 0; // positions run 0..n-1, so image n is either missing or the next downloaded path
   const images = Array.from({ length: ph.photos.length + ph.missing_photos.length }, (_, n) =>
-    `- image ${n + 1}: ${ph.missing_photos.includes(n) ? "gone (images are deleted after 90 days)" : ph.photos[k++]}`);
+    `- image ${n + 1}: ${ph.missing_photos.includes(n) ? "gone (images are deleted after the mailbox's image retention)" : ph.photos[k++]}`);
   return [
     heading, "", ...intro,
     ...row("mailbox", i.project), ...row("kind", i.kind), ...row("priority", prio(i.priority)), ...row("labels", i.labels?.join(", ")), ...row("status", i.status),
