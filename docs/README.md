@@ -14,6 +14,7 @@ The index of all Postbox docs.
 | [CLI](cli.md) | Install, config and every `postbox` command |
 | [Agent guide](agent-guide.md) | The loop and the rules for a coding agent, the brief format and the `--json` shapes |
 | [Telegram](telegram.md) | Notifications, deciding letters from the chat, setup |
+| [Mailbox settings](settings.md) | Every setting of a mailbox, its default and limit, the three layers and the secrets |
 
 ## Reference
 

@@ -3,11 +3,13 @@ import { MAX_PIXELS, stripJpeg } from "./jpeg.ts";
 import { ipGroup } from "./ip.ts";
 import { readLimits, type Limits } from "./limits.ts";
 import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine } from "./context.ts";
+import { sealSettings } from "./crypto-settings.ts";
 import { notifyNewLetter } from "./notify.ts";
 import { connectTelegram, telegramUpdate } from "./telegram.ts";
 import { MAX_ORIGINS, normalizeOrigin, originAllowed } from "./origins.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
-import { DbConflict, DbInvalid, type Row, type Store } from "./store.ts";
+import { MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
+import { DbConflict, DbInvalid, type Project, type Row, type Store } from "./store.ts";
 import { d1Store } from "./store-d1.ts";
 import { pgStore, type Sql } from "./store-pg.ts";
 
@@ -17,7 +19,7 @@ export type R2 = {
   get(key: string, opts?: { onlyIf?: Headers }): Promise<{ body?: ReadableStream | null; httpEtag?: string } | null>;
   delete(keys: string | string[]): Promise<unknown>;
 };
-export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SHOTS?: R2; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string } & { [K in keyof Limits]?: string | number };
+export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SHOTS?: R2; SETTINGS_KEY?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string } & { [K in keyof Limits]?: string | number };
 /** Work that may finish after the response (Pages: ctx.waitUntil), and the fetch it uses; tests pass their own. */
 export type Deps = { wait: (p: Promise<unknown>) => void; fetch: typeof fetch };
 const DEFAULT_DEPS: Deps = { wait: () => {}, fetch: (...a) => fetch(...a) };
@@ -48,6 +50,8 @@ const CORS = {
   "access-control-max-age": "86400",
 };
 
+const CORS_GET = { ...CORS, "access-control-allow-methods": "GET, OPTIONS" };
+
 // public/_headers does not reach responses built here, so every JSON answer carries its own.
 const JSON_HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; frame-ancestors 'none'" };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
@@ -56,8 +60,8 @@ const fail = (status: number, error: string, headers: HeadersInit = {}) => json(
 
 
 const segments = (pathname: string) => pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
-/** The one path handle() hands to submit(); route() uses the same test to give its own errors the CORS headers. */
-const isSubmit = (pathname: string) => { const s = segments(pathname); return s.length === 1 && s[0] === "submit"; };
+/** The paths without a token: route() uses the same test to give its own errors their CORS headers. */
+const isPublic = (pathname: string, name: "submit" | "config") => { const s = segments(pathname); return s.length === 1 && s[0] === name; };
 
 export async function handle(req: Request, env: Env, store: Store, deps: Deps = DEFAULT_DEPS): Promise<Response> {
   const { pathname } = new URL(req.url);
@@ -76,6 +80,11 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
     if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (m !== "POST") return fail(405, "method not allowed", CORS);
     return submit(req, env, store, L, deps);
+  }
+  if (seg[0] === "config" && seg.length === 1) {
+    if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS_GET });
+    if (m !== "GET") return fail(405, "method not allowed", CORS_GET);
+    return config(req, store, L);
   }
 
   // An agent token equal to the admin token would grant the agent everything; refuse to serve.
@@ -101,6 +110,10 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
     if (m === "POST") return createProject(req, store);
   }
   if (seg[0] === "projects" && seg.length === 2 && m === "PATCH") return patchProject(seg[1], req, store);
+  if (seg[0] === "projects" && seg[2] === "settings" && seg.length === 3) {
+    if (m === "GET") return getSettings(seg[1], store);
+    if (m === "PUT") return putSettings(seg[1], req, env, store);
+  }
   if (seg[0] === "pair" && seg.length === 1 && m === "POST") return newPair(store);
   if (seg[0] === "devices" && seg.length === 1 && m === "GET") return json((await store.devices()).map((d) => ({ ...d, current: d.id === device })));
   if (seg[0] === "devices" && seg.length === 2 && m === "DELETE") return revokeDevice(seg[1], device, store);
@@ -159,15 +172,31 @@ function prepare(raw: Uint8Array, kind: Img["kind"]): Img | [number, string] {
 
 const META_FIELDS = [["screen", 200], ["app_version", 200], ["build", 200], ["device", 200], ["os", 200], ["locale", 200], ["url", 2000], ["device_id", 200]] as const;
 
-async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps): Promise<Response> {
-  const bad = (status: number, error: string) => fail(status, error, CORS);
-  // 1. key and rate limit first: a rejected caller costs no body read.
+/** The mailbox of the public key, with its settings as the server applies them; or the 401 or 403 answer. */
+async function openMailbox(req: Request, store: Store, L: Limits, bad: (status: number, error: string) => Response): Promise<{ project: Project; settings: Effective } | Response> {
   const key = req.headers.get("x-project-key");
   if (!key) return bad(401, "missing project key");
   const project = await store.projectByKey(key);
   if (!project) return bad(401, "invalid project key");
-  // Before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
-  if (!originAllowed(req.headers.get("origin"), project.allowed_origins)) return bad(403, "origin not allowed");
+  const settings = effectiveSettings(project.settings, L);
+  if (!originAllowed(req.headers.get("origin"), settings.access.allowedOrigins)) return bad(403, "origin not allowed");
+  return { project, settings };
+}
+
+/** What the widget needs of the mailbox's settings. Same key and origin checks as submit. */
+async function config(req: Request, store: Store, L: Limits) {
+  const box = await openMailbox(req, store, L, (status, error) => fail(status, error, CORS_GET));
+  if (box instanceof Response) return box;
+  return json(publicConfig(box.settings), 200, { ...CORS_GET, "cache-control": "no-store" });
+}
+
+async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps): Promise<Response> {
+  const bad = (status: number, error: string) => fail(status, error, CORS);
+  // 1. key and rate limit first: a rejected caller costs no body read.
+  // The origin check comes before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
+  const box = await openMailbox(req, store, L, bad);
+  if (box instanceof Response) return box;
+  const { project, settings: S } = box;
 
   // An IPv6 caller owns a whole /64, so the address is grouped; otherwise one caller could rotate through 2^64 addresses.
   const ip = ipGroup(req.headers.get("cf-connecting-ip") ?? "unknown");
@@ -176,7 +205,8 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   const reporter = hex(await sha256(`${ip}|${(req.headers.get("x-device-id") ?? "").slice(0, 200)}`));
   const ipHash = hex(await sha256(ip));
   const n = await store.rateCounts(reporter, ipHash, project.id, HOUR);
-  if (n.device >= L.RATE_PER_DEVICE_HOUR || n.ip >= L.RATE_PER_IP_HOUR || n.project >= L.RATE_PER_PROJECT_HOUR) return bad(429, "rate limit exceeded");
+  const rate = S.access.rateLimits;
+  if (n.device >= rate.perDeviceHour || n.ip >= rate.perIpHour || n.project >= rate.perMailboxHour) return bad(429, "rate limit exceeded");
   // Letters in status new never expire, so a flood would fill the database until the owner moves letters out of new.
   if ((await store.unreadCount(project.id)) >= L.MAX_NEW_LETTERS) return bad(429, "mailbox full");
   // ponytail: count-then-insert is not atomic, so a burst can overshoot the limit slightly; fine for a single-owner test tool.
@@ -586,6 +616,36 @@ async function patchProject(slug: string, req: Request, store: Store) {
   return row ? json(row) : fail(404, "unknown project");
 }
 
+const NO_STORE = { "cache-control": "no-store" };
+
+async function getSettings(slug: string, store: Store) {
+  const doc = await store.settings(slug);
+  return doc ? json(redactSettings(doc), 200, NO_STORE) : fail(404, "unknown project");
+}
+
+/** Replaces the whole document. A secret takes a new value, `{"set": true}` (keep) or null (clear); see lib/settings.ts. */
+async function putSettings(slug: string, req: Request, env: Env, store: Store) {
+  const current = await store.settings(slug);
+  if (!current) return fail(404, "unknown project");
+  const cl = req.headers.get("content-length");
+  if (cl !== null && Number(cl) > MAX_SETTINGS_BYTES) return fail(413, "body too large");
+  const raw = await req.text();
+  if (raw.length > MAX_SETTINGS_BYTES) return fail(413, "body too large");
+  let input: unknown;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return fail(400, "invalid json");
+  }
+  const checked = validateSettings(input, current);
+  if ("error" in checked) return fail(400, checked.error);
+  const doc = await sealSettings(checked.ok, env.SETTINGS_KEY);
+  if (!doc) return fail(400, "SETTINGS_KEY is not set");
+  // ponytail: read, check, write is not atomic; two owners saving at once means the last save wins.
+  await store.setSettings(slug, doc);
+  return json(redactSettings(doc), 200, NO_STORE);
+}
+
 async function createProject(req: Request, store: Store) {
   let b: Row;
   try {
@@ -607,13 +667,13 @@ async function createProject(req: Request, store: Store) {
 
 export async function route(req: Request, env: Env, wait: Deps["wait"] = () => {}): Promise<Response> {
   const { pathname } = new URL(req.url);
-  // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit route carries them.
-  const submitting = isSubmit(pathname);
-  const cors = submitting ? CORS : {};
+  // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit and config routes carries them.
+  const submitting = isPublic(pathname, "submit");
+  const cors = submitting ? CORS : isPublic(pathname, "config") ? CORS_GET : {};
   if (!env.DB && !env.DATABASE_URL) {
-    // /api/limits and the submit preflight need no database, so clients can use them even before the secrets are set.
+    // /api/limits and the preflights need no database, so clients can use them even before the secrets are set.
     const noDb = new Proxy({} as Store, { get: () => async () => { throw new Error("no database"); } });
-    const open = (pathname === "/api/limits" && req.method === "GET") || (submitting && req.method === "OPTIONS");
+    const open = (pathname === "/api/limits" && req.method === "GET") || ((submitting || isPublic(pathname, "config")) && req.method === "OPTIONS");
     return open ? handle(req, env, noDb) : fail(500, "misconfigured", cors);
   }
   try {

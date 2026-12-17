@@ -1,7 +1,8 @@
 // Cloudflare D1 (SQLite) backend of the Store; the schema is db/d1/*.sql. Only the D1 API is used: prepare().bind(), all(), batch().
 // A batch runs in one transaction (SQLite has no data-modifying CTEs), and one statement binds at most 100 values,
 // so a list of ids goes in as one JSON string read with json_each.
-import { DbConflict, DbInvalid, collectImages, likeEscape, type Project, type Row, type Store } from "./store.ts";
+import { DbConflict, DbInvalid, collectImages, likeEscape, type Row, type Store } from "./store.ts";
+import { parseStored } from "./settings.ts";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** The time `ms` ago as the ISO text the columns hold; text order is time order. A negative `ms` is in the future. */
@@ -37,8 +38,8 @@ export function d1Store(db: D1Database): Store {
 
   return {
     async projectByKey(key) {
-      const r = await one("select id, slug, name, allowed_origins from projects where public_key = ?", key);
-      return r && ({ ...r, allowed_origins: JSON.parse(r.allowed_origins) } as Project);
+      const r = await one("select id, slug, name, allowed_origins, settings from projects where public_key = ?", key);
+      return r && { id: r.id, slug: r.slug, name: r.name, settings: parseStored(r.settings, JSON.parse(r.allowed_origins)) };
     },
     async projectBySlug(slug) {
       return (await one("select id, slug from projects where slug = ?", slug)) as { id: number; slug: string } | null;
@@ -239,8 +240,18 @@ export function d1Store(db: D1Database): Store {
       return (await all("delete from devices where id = ? returning id", id)).length > 0;
     },
     async setOrigins(slug, origins) {
-      const r = await one("update projects set allowed_origins = ? where slug = ? returning slug, name, public_key, allowed_origins, created_at", JSON.stringify(origins), slug);
+      const list = JSON.stringify(origins);
+      const r = await one(`update projects set allowed_origins = ?,
+          settings = json_set(settings, '$.access', json_patch(coalesce(json_extract(settings, '$.access'), '{}'), json_object('allowedOrigins', json(?))))
+        where slug = ? returning slug, name, public_key, allowed_origins, created_at`, list, list, slug);
       return r && { ...r, allowed_origins: JSON.parse(r.allowed_origins) };
+    },
+    async settings(slug) {
+      const r = await one("select allowed_origins, settings from projects where slug = ?", slug);
+      return r && parseStored(r.settings, JSON.parse(r.allowed_origins));
+    },
+    async setSettings(slug, doc) {
+      return (await all("update projects set settings = ?, allowed_origins = ? where slug = ? returning id", JSON.stringify(doc), JSON.stringify(doc.access.allowedOrigins), slug)).length > 0;
     },
     async createProject(slug, name, publicKey) {
       await run("insert into projects (slug, name, public_key) values (?, ?, ?)", slug, name, publicKey);
