@@ -162,6 +162,7 @@ It writes, reads and deletes them through one small interface, so the storage is
 | Setting | `STORAGE=r2` and the binding `SHOTS` | `STORAGE=s3` and the `S3_*` names below |
 | Credentials | None, the binding is the access | Access keys, or an IAM role through web identity |
 | Services | R2 | AWS S3, R2 (S3 API), MinIO, Backblaze B2 and other S3 services |
+| Images from the web widget | Through the function, in the submit | Straight to the bucket, see [Direct upload](#direct-upload-from-the-browser) |
 
 `STORAGE` takes the value `r2` or `s3`.
 If it is not set, Postbox uses R2 when the binding `SHOTS` exists, and S3 otherwise.
@@ -197,6 +198,19 @@ Postbox serves every image through the API, after it checks the token of the cal
 On AWS S3, switch Block Public Access on for the bucket.
 Postbox needs three rights on the objects of the bucket only: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`.
 The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same safety net, set to the largest `imageRetentionDays` of your mailboxes.
+
+### Direct upload from the browser
+
+With S3-compatible storage, `GET /api/limits` says `"upload": "direct"`, and the web widget sends its images straight to the bucket with a presigned `PUT` URL.
+The images then do not count against the body limit of the host.
+Postbox writes them first under the key prefix `uploads/`, and a submit moves them to the final key.
+The bucket needs two settings, on any S3 service:
+
+- A CORS rule that allows the method `PUT` and the header `content-type`, from the origin of each site that has the widget.
+- A lifecycle rule that expires the prefix `uploads/` after 1 day. Postbox cannot see an object that nobody submits.
+
+The settings are in [Postbox on Vercel](hosting-vercel.md#direct-upload-from-the-browser).
+The React Native kit and the dashboard still send images through the function.
 
 ## Setup
 

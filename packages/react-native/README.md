@@ -114,6 +114,9 @@ The icon is drawn with plain Views and the kit does not depend on `react-native-
 Every image is resized to at most 1600 px on the long edge (never upscaled) and re-encoded as JPEG quality 0.7, which also removes EXIF such as GPS and bakes the orientation.
 An image still over the server limit is refused with a short message.
 `device_id` is a random id created once per install; it is not a hardware id.
+The kit always sends images in the submit (multipart).
+It does not use the direct upload of the web widget, so the body limit of the host applies to it.
+On Vercel, a function takes about 4.5 MB: keep `MAX_TOTAL_BYTES` and `MAX_IMAGE_BYTES` under 4.5 MB while apps use the kit, see [Postbox on Vercel](../../docs/hosting-vercel.md#limits-on-vercel).
 Limits (image count, bytes, text length) come from `GET {endpoint}/api/limits`, fetched once per app session and kept in memory, with these defaults if it cannot be reached: 4 images, 5 MB each, 15 MB total, 4000 characters.
 The send timeout is 20 s plus 10 s per MB, at most 90 s.
 Temp files the kit created are deleted after a successful send and when the sheet closes.

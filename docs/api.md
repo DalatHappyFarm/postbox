@@ -9,11 +9,23 @@ The dashboard words for them are in the [glossary](glossary.md).
 
 ## Public routes
 
-- `GET /api/limits`: the active size limits for clients, cached for an hour: `max_attachments`, `max_image_bytes`, `max_total_bytes`, `max_thumb_bytes`, `max_text` and `image_types`.
+- `GET /api/limits`: the active size limits for clients, cached for an hour: `max_attachments`, `max_image_bytes`, `max_total_bytes`, `max_thumb_bytes`, `max_text`, `image_types` and `upload`.
+  `upload` is `direct` when the image storage is S3-compatible, and `multipart` otherwise.
+  A client that sees `direct` may send its images with `POST /api/uploads`.
+  An older client ignores the field and sends multipart.
 - `POST /api/submit` (CORS open on every answer, errors included, so a web page can read the reason; used by the kit and the web widget): header `X-Project-Key`, optional `X-Device-Id` (the per-device rate limit is per ip without it).
   When the mailbox has allowed origins, a request whose `Origin` is not on the list gets 403 `origin not allowed`, before the rate limit; a request without `Origin` (an app) is accepted.
   Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id, fields}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
   JSON (kit 0.1.0, still accepted): the same fields plus `screenshot` as base64, stored as attachment 0.
+  Direct upload (web widget, see `POST /api/uploads`): JSON with the same fields plus `uploads`, in place of image files.
+  `uploads` is an array of `{id, kind}` with the `id` and the `kind` from the answer of `POST /api/uploads`, in display order.
+  The server reads each staged object from the image storage, and holds it to the rules of an uploaded file.
+  It checks the real size against the limits (413), the magic bytes (415) and the pixel count (415), and it strips JPEG metadata.
+  It then writes the result to `<slug>/<letter id>/<n>.<ext>` and deletes the staging objects.
+  It deletes them also when the submit fails, with the same error as a multipart submit.
+  An `id` that is not a staging key (`uploads/<32 hex characters>/<n>.jpg` or `.png`) is 400 `invalid uploads`, so no other object can be claimed.
+  An object that is gone is 400 `upload not found`.
+  On AWS S3 a role without `s3:ListBucket` makes S3 answer a missing key with AccessDenied, and the submit then answers 500.
   `text` is required, `kind` is `bug|idea|other`, `platform` is `ios|android|web`; images are JPEG or PNG by magic bytes, and JPEG metadata (EXIF, GPS) is stripped on the server.
   `fields` is an object of reporter fields by key, for example `{"email": "tester@example.com", "plan": "pro"}`, see [Reporter fields](#reporter-fields).
   The header of each image must show at least 1 pixel and at most 40 million (8000 x 5000); otherwise 415.
@@ -33,6 +45,33 @@ The dashboard words for them are in the [glossary](glossary.md).
   `request_id` is at most 100 characters of letters, digits and `._:/+=-`.
   The server drops a value that does not fit.
   Returns `{id}`.
+- `POST /api/uploads` (CORS open on every answer; used by the web widget): the first step of a direct upload.
+  The browser sends its images straight to the image storage with a presigned URL, so they do not pass through the function.
+  The body limit of the host (about 4.5 MB on Vercel) then does not apply to the images.
+  Only a mailbox on S3-compatible storage has this route.
+  With R2 or no storage it answers 501 `direct upload is not available`, and `GET /api/limits` says `multipart`.
+  Header `X-Project-Key`, optional `X-Device-Id`.
+  Body: JSON of at most 16 KB, with `Content-Length`: `{"files": [{"kind": "screenshot", "type": "image/jpeg", "bytes": 52311}]}`.
+  `kind` is `screenshot`, `photo` or `thumb`, with at most one screenshot and one thumb.
+  `type` is `image/jpeg` or `image/png`, and a thumb is a JPEG.
+  `bytes` is the exact size of the file.
+  The files meet the limits of a multipart submit: `MAX_ATTACHMENTS` images (the thumb does not count), `MAX_IMAGE_BYTES` each, `MAX_TOTAL_BYTES` together and `MAX_THUMB_BYTES` for the thumb.
+  An image over a limit is 413, and a type that is not allowed is 415.
+  Check order and rate limits are those of submit: project key, allowed origins, rate limit, mailbox full, then the body.
+  The call goes into the same log as a submit, so it cannot be used to flood.
+  A letter with images makes two calls, this one and the submit, and both count for the rate limits.
+  Answer 200 `{"uploads": [{"id", "url", "headers"}]}`, one entry for each file, in the same order, with `cache-control: no-store`.
+  `url` is a presigned `PUT` URL for one object.
+  It works for 5 minutes.
+  It is signed for the content type and the exact length of the file.
+  The browser sends one `PUT` to `url` with the bytes of the file, no credentials, and the `headers` of the entry (`content-type`).
+  The browser adds `Content-Length` itself.
+  The bucket needs a CORS rule for this `PUT`, see [Postbox on Vercel](hosting-vercel.md#direct-upload-from-the-browser).
+  `id` is the key of the object: `uploads/<128 random bits in hex>/<n>.<ext>`, with the same prefix for all files of one call.
+  It is secret.
+  Whoever knows it can claim the image in a submit.
+  A submit that claims it deletes it.
+  Postbox cannot see an object that nobody claims, so the bucket needs a lifecycle rule that expires the prefix `uploads/` after 1 day.
 - `GET /api/config` (CORS open on every answer): the parts of the mailbox settings that the widget reads. Header `X-Project-Key`.
   The answer has `form`, `privacy` (`maskSelectors`, `notice` and `imageRetentionDays`), `diagnostics`, `widget` and `access` (`allowAnonymous`).
   It never has `notify`, the allowed origins or the rate limits.

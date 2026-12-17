@@ -44,7 +44,10 @@ Run the same command again after each update, see [Updating](self-hosting.md#upd
    Postbox serves every image through its API, so the bucket never needs to be public.
 3. Do not add a bucket policy that grants access to anyone else.
 
-Optional: add a lifecycle rule that expires every object after the largest `imageRetentionDays` of your mailboxes (90 days by default).
+4. Add a lifecycle rule that expires the prefix `uploads/` after 1 day, see [Direct upload from the browser](#direct-upload-from-the-browser).
+5. Add a CORS rule for the sites that have the widget, see the same section.
+
+Optional: add a second lifecycle rule that expires every object after the largest `imageRetentionDays` of your mailboxes (90 days by default).
 It is a safety net, because Postbox already deletes images after the days of each mailbox, see [Image retention](self-hosting.md#image-retention).
 
 ## 3. Add Vercel as an identity provider
@@ -162,25 +165,75 @@ Postbox logs the status and the AWS error code, never the token or the image.
 
 ## Direct upload from the browser
 
-Postbox sends the images through the function today.
-A later version lets the browser send an image straight to S3 with a presigned `PUT`.
-For that, the bucket needs a CORS rule.
-Add it when that version arrives.
+With an S3 bucket, the web widget sends its images straight to the bucket.
+It asks Postbox for a presigned `PUT` URL for each image, then sends the image to the bucket with `fetch`.
+The letter then holds only the text and the ids of the images.
+So the body limit of the function does not apply to the images.
+The role of step 4 needs no new right: `s3:PutObject` on `<bucket>/*` also covers the presigned URL.
+Two settings of the bucket make this work.
+
+**1. A CORS rule for `PUT`.**
+A browser refuses to send an image to the bucket without it.
 Allow the method `PUT` and the header `content-type`.
-Allow the origin of your Postbox and the origin of each site that has the widget.
+Allow the origin of each site that has the widget, with the scheme and the port, and no path.
+The origin of your Postbox is not needed, because the dashboard does not upload this way.
+In the AWS console, open the bucket, then Permissions, then Cross-origin resource sharing (CORS), and paste:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://<your-site>"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+If a site has a Content Security Policy, its `connect-src` must also allow the bucket, for example `https://<bucket>.s3.<region>.amazonaws.com`.
+Without the CORS rule, the widget shows "Could not reach the server" and the browser console shows a CORS error for the bucket.
+
+**2. A lifecycle rule for `uploads/`.**
+Postbox writes each uploaded image first under the key `uploads/<random>/<n>.<ext>`.
+The submit moves the image to the final key of the letter and deletes the first object.
+A tester who uploads and never sends leaves an object behind, and Postbox cannot see it.
+Add a lifecycle rule that expires the prefix `uploads/` after 1 day.
+In the AWS console, open the bucket, then Management, then Create lifecycle rule, choose the prefix `uploads/`, and set the expiry to 1 day.
+Or use the AWS CLI:
+
+```sh
+aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration '{
+  "Rules": [{
+    "ID": "expire-staging-uploads",
+    "Status": "Enabled",
+    "Filter": { "Prefix": "uploads/" },
+    "Expiration": { "Days": 1 },
+    "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+  }]
+}'
+```
+
+Check that it works: open your site, send a letter with a screenshot, and look at the network tab.
+You see one `POST /api/uploads`, one `PUT` to the bucket for each image, and one `POST /api/submit` with a small JSON body.
+If `GET /api/limits` says `"upload": "multipart"`, the storage is not S3 and the widget sends the images in the submit as before.
 
 ## Limits on Vercel
 
 A Vercel Function accepts a request body of 4.5 MB at most.
+The web widget is not held to it, because it sends its images straight to the bucket, see [Direct upload from the browser](#direct-upload-from-the-browser).
+The default limits of Postbox (15 MB in total) work for the widget.
+
+The React Native kit still sends its images in the submit.
 A larger submit gets the Vercel error `413 FUNCTION_PAYLOAD_TOO_LARGE`, before Postbox sees it.
-The default limits of Postbox allow 15 MB, so lower them below that ceiling:
+If your apps use the kit, lower the limits below that ceiling:
 
 | Name | Value |
 |---|---|
 | `MAX_TOTAL_BYTES` | `4000000` |
 | `MAX_IMAGE_BYTES` | `4000000` |
 
-The web widget and the React Native kit read the limits from `GET /api/limits` and compress the images to fit.
+The limits apply to the widget too, so it then compresses its images to fit.
+The web widget and the kit read the limits from `GET /api/limits`.
 Vercel can raise the body limit to 20 MiB on some plans, see the page "Vercel Functions Limits" in the Vercel docs.
 Set the Postbox limits to match.
 

@@ -180,6 +180,31 @@ The widget sends:
 - the build and a random per-browser id.
 - the reporter fields that the mailbox form asks for, as `fields` (see [Reporter fields](#reporter-fields)).
 
+## How the images are sent
+
+The widget reads `upload` from `GET /api/limits`.
+With `multipart`, it sends the images in the same request as the letter.
+This is the case for R2 storage and for a server from before direct upload.
+
+With `direct` (an S3-compatible bucket), the images do not pass through the Postbox function:
+
+1. The widget asks `POST /api/uploads` for one presigned URL for each image.
+2. It sends each image with `PUT` straight to the bucket.
+3. It sends the letter to `POST /api/submit` as JSON, with the ids of the images.
+
+The body limit of the host (about 4.5 MB on Vercel) then does not limit the images.
+A letter with no image makes no call to `/api/uploads`.
+The server reads each image from the bucket and checks it again, so a tester cannot send what a multipart submit would refuse.
+Each request has the same timeout as a send: 20 seconds plus 10 seconds for each MB of the image, at most 90 seconds.
+If a step fails, the widget shows the usual send error, and the tester can tap Send again.
+
+Direct upload needs two things outside Postbox:
+
+- The bucket has a CORS rule that allows `PUT` with the header `content-type` from your site, see [Postbox on Vercel](hosting-vercel.md#direct-upload-from-the-browser).
+- If your site sets a Content Security Policy, its `connect-src` allows the address of the bucket.
+
+Without them, the browser blocks the image, and the widget shows "Could not reach the server".
+
 Where the button shows (tester mode, staging hosts) the letter also carries the page's most recent errors and failed requests.
 By default it keeps 20 of each group.
 The `console` group is uncaught errors, rejections and `console.error`.
