@@ -42,6 +42,10 @@ const USAGE = `usage:
   postbox project snippet <slug>                      the <script> tag that puts the feedback widget on a website
   postbox project origins <slug> [origin ...] [--any] the websites allowed to send with this mailbox's key: no origins prints the list,
                                                       origins replace it (https://shop.com, https://*.shop.com, http://localhost:*), --any clears it
+  postbox settings get <slug> [--json]                the settings of a mailbox as path = value lines (--json: the document)
+  postbox settings set <slug> <path> <value>          change one setting, for example privacy.imageRetentionDays 30 (the value is JSON when it parses, else text)
+  postbox settings export <slug> [file]               the settings document as JSON, on stdout or in a file
+  postbox settings import <slug> <file>               replace the settings with a JSON file (a secret may be a plain text)
   postbox telegram connect                            let the Telegram bot decide letters from the chat (needs its secrets on the server)
   postbox device list [--json]                        the phones signed in by QR code
   postbox device revoke <id>                          sign one phone out (needs the admin token)
@@ -257,6 +261,51 @@ async function readPhotos(d: Deps, paths: string[]) {
   return files;
 }
 
+// --- mailbox settings: the document is JSON; a path like form.fields[0].mode or widget.strings["panel.title"] points into it (docs/settings.md)
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const PATH_KEY = /^[A-Za-z0-9_]+$/;
+const showKey = (path: string, k: string | number) => (typeof k === "number" ? `${path}[${k}]` : PATH_KEY.test(k) ? (path ? `${path}.${k}` : k) : `${path}["${k}"]`);
+const showPath = (keys: (string | number)[]) => keys.reduce<string>(showKey, "");
+
+/** "form.fields[0].mode" to ["form", "fields", 0, "mode"]; a key with a dot goes in brackets and quotes: widget.strings["panel.title"]. */
+export function parsePath(path: string): (string | number)[] {
+  const token = /(?:^|\.)([A-Za-z0-9_]+)|\[(\d+)\]|\["([^"\\]+)"\]/y;
+  const keys: (string | number)[] = [];
+  for (let from = 0; from < path.length; from = token.lastIndex) {
+    token.lastIndex = from;
+    const m = token.exec(path);
+    if (!m) throw usageError(`not a settings path: ${line(path)}`);
+    keys.push(m[2] !== undefined ? Number(m[2]) : m[1] ?? m[3]);
+  }
+  if (!keys.length) throw usageError("a settings path is needed, for example privacy.imageRetentionDays");
+  return keys;
+}
+
+const valueAt = (doc: unknown, keys: (string | number)[]) => keys.reduce<unknown>((node, k) => (node !== null && typeof node === "object" && Object.hasOwn(node, k) ? (node as Record<string | number, unknown>)[k] : undefined), doc);
+
+/** Puts `value` at the path. A list takes an index up to its length (the next free slot); an object takes any key, and the server refuses one it does not know. */
+export function setPath(doc: unknown, keys: (string | number)[], value: unknown): void {
+  const parent = keys.length > 1 ? valueAt(doc, keys.slice(0, -1)) : doc;
+  const last = keys[keys.length - 1];
+  if (Array.isArray(parent) && typeof last === "number" && last <= parent.length) parent[last] = value;
+  else if (isObj(parent) && typeof last === "string") Object.defineProperty(parent, last, { value, enumerable: true, writable: true, configurable: true });
+  else throw usageError(`no setting at ${line(showPath(keys))}`);
+}
+
+/** One "path = value" line per setting. A secret is "(set)" or "(not set)", never a value. */
+export function flatten(v: unknown, path = ""): string[] {
+  if (isObj(v) && Object.keys(v).length === 1 && typeof v.set === "boolean") return [`${path} = ${v.set ? "(set)" : "(not set)"}`];
+  if (isObj(v) && Object.keys(v).length) return Object.entries(v).flatMap(([k, x]) => flatten(x, showKey(path, k)));
+  if (Array.isArray(v) && v.length && v.every(isObj)) return v.flatMap((x, i) => flatten(x, showKey(path, i)));
+  return [`${path} = ${line(JSON.stringify(v))}`];
+}
+
+const settingsUrl = (slug: string) => `/api/projects/${encodeURIComponent(slug)}/settings`;
+const getSettings = async (d: Deps, slug: string) => (await (await api(d, settingsUrl(slug))).json()) as unknown;
+const putSettings = async (d: Deps, slug: string, doc: unknown) => (await (await api(d, settingsUrl(slug), { method: "PUT", body: JSON.stringify(doc) })).json()) as unknown;
+const parseValue = (s: string): unknown => { try { return JSON.parse(s); } catch { return s; } };
+
 function parse(argv: string[]) {
   try {
     return parseArgs({
@@ -357,6 +406,35 @@ export async function run(argv: string[], d: Deps = realDeps()): Promise<void> {
     if (!box) throw new Error(`no mailbox "${p[2]}"`);
     const list = box.allowed_origins ?? [];
     return d.out(list.length ? list.join("\n") : "any origin (no list): every website can send with this key");
+  }
+  if (cmd === "settings" && a === "get" && b) {
+    const doc = await getSettings(d, b);
+    if (values.json) return asJson(doc);
+    return flatten(doc).forEach((l) => d.out(l));
+  }
+  if (cmd === "settings" && a === "set" && b && p[3]) {
+    if (p[4] === undefined) throw usageError("postbox settings set needs <slug> <path> <value>");
+    const keys = parsePath(p[3]), doc = await getSettings(d, b);
+    setPath(doc, keys, parseValue(p[4]));
+    const saved = await putSettings(d, b, doc); // the document carries every secret as { "set": true }, so the others stay
+    if (values.json) return asJson(saved);
+    return flatten(valueAt(saved, keys), showPath(keys)).forEach((l) => d.out(l));
+  }
+  if (cmd === "settings" && a === "export" && b) {
+    const text = JSON.stringify(await getSettings(d, b), null, 2);
+    if (!p[3]) return d.out(text);
+    writeFileSync(p[3], text + "\n");
+    return d.out(`saved ${line(p[3])}`);
+  }
+  if (cmd === "settings" && a === "import" && b && p[3]) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(readFileSync(p[3], "utf8"));
+    } catch (e) {
+      throw new Error(e instanceof SyntaxError ? `${line(p[3])} is not valid JSON` : `cannot read ${line(p[3])}`);
+    }
+    const saved = await putSettings(d, b, doc);
+    return values.json ? asJson(saved) : d.out(`settings of ${line(b)} saved from ${line(p[3])}`);
   }
   if (cmd === "telegram" && a === "connect") {
     const r = (await (await api(d, "/api/telegram/connect", { method: "POST" })).json()) as { url: string };

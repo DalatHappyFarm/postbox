@@ -20,7 +20,7 @@ The server lets the agent token do only what the loop below needs:
 
 Everything else answers `403 forbidden for the agent token`.
 This includes setting a letter Ready, Won't fix or Duplicate, changing the owner's decision, priority or labels, and deleting letters.
-It also includes `add`, mailboxes, allowed origins, Telegram, "Sign in on your phone" and the signed-in phones.
+It also includes `add`, mailboxes, mailbox settings, allowed origins, Telegram, "Sign in on your phone" and the signed-in phones.
 A letter that is not In progress answers `409 not in progress`, so the agent cannot reopen or change a letter that the owner closed.
 
 Without `AGENT_TOKEN` on the server, the agent has no token of its own.
@@ -100,7 +100,7 @@ Configuration: `POSTBOX_URL` and `POSTBOX_TOKEN` (the agent token), or `postbox 
 Set `POSTBOX_URL` and `POSTBOX_TOKEN` together.
 The token saved by `postbox login` goes only to the URL saved with it, so `POSTBOX_URL` alone fails with exit code 1 and sends nothing.
 `postbox --help` (or `-h`) prints the usage and ends with exit code 0.
-`postbox add`, `project`, `telegram` and `device` need the admin token.
+`postbox add`, `project`, `settings`, `telegram` and `device` need the admin token.
 
 `postbox add` checks client-side that every photo is a JPEG or PNG within the server limits (`GET /api/limits`) before uploading.
 

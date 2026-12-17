@@ -5,7 +5,7 @@ How to install and configure the `postbox` command line tool, and every command 
 [Back to the README](../README.md) · [All docs](README.md) · [Agent guide](agent-guide.md)
 
 `@dalathappyfarm/postbox-cli` is the command line client for a self-hosted Postbox.
-You work the queue of decided letters, read a brief with its photos, add a letter, and set a status.
+You work the queue of decided letters, read a brief with its photos, add a letter, set a status, and keep the settings of a mailbox as code.
 
 <!-- diagram source: diagrams/cli.json -->
 ![postbox CLI: you mark letters Ready in the dashboard; the CLI claims and closes them on your Postbox server. postbox claim moves a letter from Ready to In progress, postbox done moves it to Done.](diagrams/cli.svg)
@@ -44,6 +44,10 @@ postbox --help                        # the usage; also -h, exit code 0
 postbox project add my-app "My App"   # prints the public key (pbk_...) for the app
 postbox project snippet my-site       # the <script> tag that puts the web widget on a site
 postbox project origins my-site https://shop.com "https://*.shop.com" "http://localhost:*"   # only these websites may send with the key; no origins prints the list, --any clears it
+postbox settings get my-site [--json]   # the settings of a mailbox as path = value lines (--json: the document); a secret shows (set) or (not set), never its value (admin token only)
+postbox settings set my-site privacy.imageRetentionDays 30   # change one setting; the value is JSON when it parses, else text (admin token only)
+postbox settings export my-site [settings.json]   # the settings document as JSON, on stdout or in a file (admin token only)
+postbox settings import my-site settings.json     # replace all settings with the file (admin token only)
 postbox telegram connect              # decide letters from Telegram: replies and buttons reach this Postbox
 postbox queue [--project slug] [--json]     # letters in Ready, highest priority then oldest
 postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; refused (exit 3) if the letter is not Ready (or another agent took it)
@@ -63,3 +67,30 @@ A command ends with exit code 0, or: 1 for a failure, 2 for a usage error, 3 for
 The error is one line on stderr; with `--json` it is also `{"error": "...", "code": N}` on stdout, and without `--json` stdout stays empty.
 With the agent token, a command that the agent may not run prints `403 forbidden for the agent token: this command needs the admin token`.
 `postbox add` checks on the client that every photo is a JPEG or PNG within the server limits before it uploads.
+
+## Settings commands
+
+The four `settings` commands read and write the [mailbox settings](settings.md) through `GET` and `PUT /api/projects/:slug/settings`.
+They need the admin token.
+With the agent token each one prints `403 forbidden for the agent token: this command needs the admin token` and ends with exit code 1.
+
+- `settings get <slug>` prints one `path = value` line for each setting, for example `privacy.imageRetentionDays = 90`.
+  A secret prints `(set)` or `(not set)`. A secret value never leaves the server.
+  With `--json` it prints the document.
+- `settings set <slug> <path> <value>` changes one setting and prints the new value from the server.
+  The CLI reads the document, changes the one value and sends the whole document back, so the secrets stay.
+- `settings export <slug> [file]` prints the document as JSON, or writes it to the file.
+  The export holds no secret value: a secret shows as `{ "set": true }`.
+- `settings import <slug> <file>` replaces the settings with the file.
+  A secret field in the file may be a plain text: Postbox seals it and stores it. `{ "set": true }` keeps the value that the mailbox has now, and `null` clears it.
+
+A path reads like the keys of the JSON: `form.fields[0].mode`, `access.rateLimits.perDeviceHour`, `notify.channels[0].enabled`.
+A key with a dot goes in brackets and quotes: `widget.strings["panel.title"]`.
+`set` takes a list as a path index up to its length, so `notify.channels[1]` adds the next channel.
+The value is JSON when it parses (`30`, `true`, `null`, `["a","b"]`, `{"id":"ops",...}`), else text.
+To set a text that looks like JSON, quote it: `'"123"'`.
+
+A server error shows as `400 path: reason`, for example `400 privacy.imageRetentionDays: must be a whole number from 1 to 365`, and nothing is stored.
+A value on the command line stays in the shell history.
+Set a secret from a file with `settings import`, or in the dashboard.
+

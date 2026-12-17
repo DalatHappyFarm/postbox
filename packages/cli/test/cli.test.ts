@@ -477,6 +477,130 @@ describe("postbox", () => {
     await expect(run(["status", "42", "duplicate"], h.d)).rejects.toThrow("status must be");
   });
 
+  describe("settings", () => {
+    const stored = () => ({
+      version: 1,
+      form: { fields: [{ key: "email", label: null, type: "email", mode: "hidden", source: "auto-or-ask" }] },
+      access: { allowedOrigins: ["https://shop.example.com"], allowAnonymous: true, rateLimits: { perDeviceHour: null } },
+      privacy: { maskSelectors: [".price", "#iban"], imageRetentionDays: 90, notice: null },
+      notify: { quietMinutes: 10, channels: [{ id: "ops", type: "slack", enabled: true, webhookUrl: { set: true } }] },
+      widget: { launcher: { position: null, hidden: false }, strings: { "panel.title": "Send feedback" } },
+    });
+    /** A server that keeps the document: GET answers it, PUT replaces it. Like the real one, it answers a secret as { set } and never as a value. */
+    const server = () => {
+      let doc: ReturnType<typeof stored> = stored();
+      const puts: unknown[] = [];
+      const fetcher = (url: string, init: RequestInit) => {
+        if (url !== "https://hub.test/api/projects/web/settings") return Response.json({ error: "unknown project" }, { status: 404 });
+        if (init?.method === "PUT") {
+          const put = JSON.parse(init.body as string);
+          puts.push(structuredClone(put));
+          for (const c of put.notify.channels) c.webhookUrl = { set: typeof c.webhookUrl === "string" || c.webhookUrl?.set === true };
+          doc = put;
+        }
+        return Response.json(doc);
+      };
+      return { fetcher, puts };
+    };
+
+    it("get prints one path = value line per setting, and a secret as set or not set", async () => {
+      const h = harness(server().fetcher);
+      await run(["settings", "get", "web"], h.d);
+      expect(h.out).toEqual([
+        "version = 1",
+        'form.fields[0].key = "email"', "form.fields[0].label = null", 'form.fields[0].type = "email"', 'form.fields[0].mode = "hidden"', 'form.fields[0].source = "auto-or-ask"',
+        'access.allowedOrigins = ["https://shop.example.com"]', "access.allowAnonymous = true", "access.rateLimits.perDeviceHour = null",
+        'privacy.maskSelectors = [".price","#iban"]', "privacy.imageRetentionDays = 90", "privacy.notice = null",
+        "notify.quietMinutes = 10", 'notify.channels[0].id = "ops"', 'notify.channels[0].type = "slack"', "notify.channels[0].enabled = true", "notify.channels[0].webhookUrl = (set)",
+        "widget.launcher.position = null", "widget.launcher.hidden = false", 'widget.strings["panel.title"] = "Send feedback"',
+      ]);
+      expect(h.calls).toHaveLength(1);
+      await run(["settings", "get", "web", "--json"], h.d);
+      expect(JSON.parse(h.out.at(-1)!)).toEqual(stored());
+    });
+
+    it("set changes one setting: the value is JSON when it parses, else text; the secrets stay as { set: true }", async () => {
+      const s = server(), h = harness(s.fetcher);
+      await run(["settings", "set", "web", "privacy.imageRetentionDays", "30"], h.d);
+      expect(h.out.pop()).toBe("privacy.imageRetentionDays = 30");
+      expect((s.puts.at(-1) as ReturnType<typeof stored>).privacy.imageRetentionDays).toBe(30);
+      expect((s.puts.at(-1) as ReturnType<typeof stored>).notify.channels[0].webhookUrl).toEqual({ set: true }); // the PUT keeps the stored secret
+      expect(h.calls.map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
+      await run(["settings", "set", "web", "privacy.notice", "The letter carries the page address."], h.d);
+      expect(h.out.pop()).toBe('privacy.notice = "The letter carries the page address."');
+      await run(["settings", "set", "web", "form.fields[0].mode", "required"], h.d);
+      expect(h.out.pop()).toBe('form.fields[0].mode = "required"');
+      await run(["settings", "set", "web", "access.allowAnonymous", "false"], h.d);
+      await run(["settings", "set", "web", "privacy.maskSelectors", '[".price"]'], h.d);
+      expect(h.out.pop()).toBe('privacy.maskSelectors = [".price"]');
+      await run(["settings", "set", "web", "access.rateLimits.perDeviceHour", "null"], h.d);
+      const doc = s.puts.at(-1) as ReturnType<typeof stored>;
+      expect([doc.access.allowAnonymous, doc.access.rateLimits.perDeviceHour, doc.form.fields[0].mode]).toEqual([false, null, "required"]);
+      await run(["settings", "set", "web", 'widget.strings["panel.title"]', "Tell us"], h.d); // a key with a dot goes in brackets
+      expect(h.out.pop()).toBe('widget.strings["panel.title"] = "Tell us"');
+    });
+
+    it("set writes a secret from a plain text, clears it with null, and adds a channel at the next free index", async () => {
+      const s = server(), h = harness(s.fetcher);
+      await run(["settings", "set", "web", "notify.channels[0].webhookUrl", "https://hooks.example.com/services/test"], h.d);
+      expect((s.puts.at(-1) as ReturnType<typeof stored>).notify.channels[0].webhookUrl).toBe("https://hooks.example.com/services/test");
+      expect(h.out.pop()).toBe("notify.channels[0].webhookUrl = (set)"); // the answer of the server, with no value
+      await run(["settings", "set", "web", "notify.channels[1]", '{"id":"crm","type":"webhook","url":"https://example.com/postbox"}'], h.d);
+      expect((s.puts.at(-1) as ReturnType<typeof stored>).notify.channels).toHaveLength(2);
+      await run(["settings", "set", "web", "notify.channels[0].webhookUrl", "null"], h.d);
+      expect((s.puts.at(-1) as ReturnType<typeof stored>).notify.channels[0].webhookUrl).toBeNull();
+    });
+
+    it("set refuses a path that points nowhere before it sends anything, and shows what the server says about a bad value", async () => {
+      const s = server(), h = harness(s.fetcher);
+      for (const path of ["nope.deeper.still", "form.fields[5].mode", "notify.channels[3]", "a b", ""]) {
+        await expect(run(["settings", "set", "web", path || "[0]", "1"], h.d), path).rejects.toMatchObject({ code: 2 });
+      }
+      expect(s.puts).toEqual([]);
+      const bad = harness(() => Response.json({ error: "privacy.imageRetentionDays: must be a whole number from 1 to 365" }, { status: 400 }));
+      await expect(run(["settings", "set", "web", "privacy.imageRetentionDays", "999"], bad.d)).rejects.toThrow("400 privacy.imageRetentionDays: must be a whole number from 1 to 365");
+    });
+
+    it("export prints the document as JSON, or writes it to a file; import sends a file back", async () => {
+      const s = server(), h = harness(s.fetcher);
+      await run(["settings", "export", "web"], h.d);
+      expect(JSON.parse(h.out[0])).toEqual(stored());
+      expect(h.out[0]).not.toContain("hooks.example.com"); // a secret never leaves the server
+      const file = join(h.dir, "settings.json");
+      await run(["settings", "export", "web", file], h.d);
+      expect(h.out.pop()).toBe(`saved ${file}`);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(stored());
+      const edited = { ...stored(), privacy: { ...stored().privacy, imageRetentionDays: 14 }, notify: { quietMinutes: 5, channels: [{ id: "ops", type: "slack", webhookUrl: "https://hooks.example.com/services/test" }] } };
+      writeFileSync(file, JSON.stringify(edited));
+      await run(["settings", "import", "web", file], h.d);
+      expect(h.calls.at(-1)).toMatchObject({ url: "https://hub.test/api/projects/web/settings", init: { method: "PUT" } });
+      expect(JSON.parse(h.calls.at(-1)!.init.body as string)).toEqual(edited); // sent as it is; a secret may be a plain text
+      expect(h.out.pop()).toBe(`settings of web saved from ${file}`);
+      await run(["settings", "import", "web", file, "--json"], h.d);
+      expect(JSON.parse(h.out.pop()!).notify.channels[0].webhookUrl).toEqual({ set: true }); // the answer holds no secret
+    });
+
+    it("import names a file it cannot read or parse, and nothing is sent", async () => {
+      const h = harness(server().fetcher);
+      const bad = join(h.dir, "bad.json");
+      writeFileSync(bad, "{ not json");
+      await expect(run(["settings", "import", "web", bad], h.d)).rejects.toThrow(`${bad} is not valid JSON`);
+      await expect(run(["settings", "import", "web", join(h.dir, "missing.json")], h.d)).rejects.toThrow("cannot read");
+      expect(h.calls).toEqual([]);
+    });
+
+    it("the agent token gets the 403 that the other admin commands show, and an unknown mailbox is a 404", async () => {
+      for (const argv of [["settings", "get", "web"], ["settings", "set", "web", "privacy.notice", "x"], ["settings", "export", "web"]]) {
+        const h = harness(() => Response.json({ error: "forbidden for the agent token" }, { status: 403 }));
+        expect(await main(argv, h.d), argv.join(" ")).toBe(1);
+        expect(h.errs, argv.join(" ")).toEqual(["403 forbidden for the agent token: this command needs the admin token"]);
+        expect(h.out).toEqual([]);
+      }
+      const h = harness(server().fetcher);
+      await expect(run(["settings", "get", "nope"], h.d)).rejects.toThrow("404 unknown project");
+    });
+  });
+
   // 0 done, 1 failure, 2 usage error, 3 a claim that is refused: a script tells "take the next letter" from "something is wrong" by the code alone.
   describe("exit codes", () => {
     const never = () => { throw new Error("no request expected"); };
@@ -505,7 +629,7 @@ describe("postbox", () => {
     });
 
     it("2 for a usage error: an unknown command or option, a missing value or flag, a bad status", async () => {
-      for (const argv of [[], ["bogus"], ["list", "--nope"], ["list", "--project"], ["add", "--project", "demo"], ["done", "42"], ["status", "42", "open"], ["status", "42", "duplicate"], ["note", "42"], ["login", "https://x.test"], ["claim"], ["project", "origins", "web", "https://a.com", "--any"]]) {
+      for (const argv of [[], ["bogus"], ["list", "--nope"], ["list", "--project"], ["add", "--project", "demo"], ["done", "42"], ["status", "42", "open"], ["status", "42", "duplicate"], ["note", "42"], ["login", "https://x.test"], ["claim"], ["project", "origins", "web", "https://a.com", "--any"], ["settings"], ["settings", "get"], ["settings", "bogus", "web"], ["settings", "set", "web", "privacy.notice"], ["settings", "set", "web", "a b", "1"], ["settings", "import", "web"]]) {
         const r = await go(argv, never);
         expect(r.code, JSON.stringify(argv)).toBe(2);
         expect(r.err, JSON.stringify(argv)).toHaveLength(1);
