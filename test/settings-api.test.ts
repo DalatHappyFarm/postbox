@@ -216,12 +216,12 @@ describe("GET /api/config", () => {
     const body = (await r.json()) as any;
     expect(Object.keys(body)).toEqual(["form", "privacy", "diagnostics", "widget", "access"]);
     expect(body.form.fields[0]).toMatchObject({ key: "email", mode: "required", source: "ask" });
-    expect(body.privacy).toEqual({ maskSelectors: [".price"], notice: "Hi" });
+    expect(body.privacy).toEqual({ maskSelectors: [".price"], notice: "Hi", imageRetentionDays: 10 }); // not closedLetterRetentionDays
     expect(body.diagnostics.console).toEqual({ enabled: false, max: 5 });
     expect(body.widget).toMatchObject({ launcher: { label: "Help" }, strings: { send: "Gửi" } });
     expect(body.access).toEqual({ allowAnonymous: false });
     const text = JSON.stringify(body);
-    for (const hidden of ["notify", "channels", "botToken", "SECRET", "a.example.com", "rateLimits", "imageRetentionDays", "enc"]) expect(text, hidden).not.toContain(hidden);
+    for (const hidden of ["notify", "channels", "botToken", "SECRET", "a.example.com", "rateLimits", "closedLetterRetentionDays", "enc"]) expect(text, hidden).not.toContain(hidden);
   });
 
   it("answers the defaults for a mailbox with no settings", async () => {

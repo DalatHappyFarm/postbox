@@ -4,7 +4,7 @@
 import {
   STRINGS, DEFAULT_LIMITS, MAX_EDGE, JPEG_QUALITY, THUMB_EDGE, THUMB_QUALITY,
   pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims, thumbFits,
-  errText, pushLog, logsForSend, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
+  errText, pushLog, logsForSend, LOG_CEILING, readDiagnostics, logEnabled, trimLogs, fitLog, requestId, requestEntry, maskList, matchesMask, holdsMask, maskedElements, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
 } from "./lib.js";
 
 const KINDS = ["bug", "idea", "other"];
@@ -12,7 +12,9 @@ const CAPTURE_TIMEOUT_MS = 15_000;
 const SHIFT = "data-postbox-shift";
 const RED = "#e5484d";
 const GREY = "#8e8e93"; // what covers a secret, in the screenshot and on the page while marking
-const MASK = 'input[type="password"], [autocomplete^="cc-"], [data-postbox-mask]';
+// What is covered (lib.js maskList): password and card fields and data-postbox-mask always, then the mailbox's selectors once the settings are read.
+let masks = maskList();
+let policyKnown = false; // false until GET /api/config answered or failed: until then no text of an element is sent
 const KEY = { consent: "postbox.consent.v4", device: "postbox.device-id.v1", tester: "postbox.tester.v1", draft: "postbox.draft.v1:", fab: "postbox.button-position.v1" };
 
 // localStorage can be missing or throw (private mode, blocked site data): fall back to memory for this page.
@@ -148,6 +150,7 @@ textarea[aria-invalid="true"]:focus { outline-color: var(--danger); }
 @media (pointer: coarse) { .hint { display: none; } }
 
 .ctx { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.notice { white-space: pre-line; overflow-wrap: anywhere; }
 .marking { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .marks { display: grid; gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none; }
 .marks li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
@@ -286,7 +289,7 @@ async function capture(host) {
   const de = document.documentElement;
   const W = de.clientWidth || innerWidth, H = de.clientHeight || innerHeight;
   const sx = scrollX, sy = scrollY;
-  const masks = [...document.querySelectorAll(MASK)].map((e) => e.getBoundingClientRect())
+  const covered = maskedElements(document, masks).map((e) => e.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < H && r.left < W);
   const marked = markSticky(host);
   const bodyTransform = document.body ? getComputedStyle(document.body).transform : "none";
@@ -327,7 +330,7 @@ async function capture(host) {
     g.drawImage(canvas, 0, 0);
     const k = canvas.width / W;
     g.fillStyle = GREY;
-    for (const r of masks) g.fillRect(Math.floor(r.left * k), Math.floor(r.top * k), Math.ceil(r.width * k), Math.ceil(r.height * k));
+    for (const r of covered) g.fillRect(Math.floor(r.left * k), Math.floor(r.top * k), Math.ceil(r.width * k), Math.ceil(r.height * k));
     return { canvas: out, k, w: W, h: H };
   } finally {
     for (const n of marked) n.removeAttribute(SHIFT);
@@ -374,13 +377,13 @@ function drawMarks(base, entries) {
 
 /** Inside a masked part, also across the shadow roots of the page's components. */
 function inMask(el) {
-  for (let n = el; n; n = n.parentElement ?? n.getRootNode().host) if (n.matches(MASK)) return true;
+  for (let n = el; n; n = n.parentElement ?? n.getRootNode().host) if (matchesMask(n, masks)) return true;
   return false;
 }
 
 /** Visible text on one line; nothing for a form field or editable element, for anything inside a masked part or for an element holding one. */
 function visibleText(el, max) {
-  if (holdsInput(el) || inMask(el) || el.querySelector("[data-postbox-mask]")) return "";
+  if (!policyKnown || holdsInput(el) || inMask(el) || holdsMask(el, masks)) return "";
   // A container's innerText includes its masked parts; textContent also has hidden and script text, so only SVG uses it.
   return (el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -389,7 +392,8 @@ function visibleText(el, max) {
 
 /**
  * Records uncaught errors, unhandled rejections, console.error, resources that did not load and requests that failed
- * (fetch and XMLHttpRequest, status 400 and up or no answer), newest LOG_MAX kept, URLs cleaned like the page address.
+ * (fetch and XMLHttpRequest, status 400 and up or no answer) with how long they took and the id the server gave them, URLs cleaned like the page address.
+ * Starts at load with the most a mailbox may keep; `apply(diagnostics)` then sets what the mailbox allows (a group that is off stops and drops what it holds, `max` keeps the newest).
  * Also the tester's last TRAIL_MAX steps: the page opened, page changes, clicks and changed fields, never a typed value or a key.
  * Started only where the button shows (tester mode, staging hosts), so ordinary visitors of a live site run none of it.
  * Requests to Postbox itself and anything during a screenshot (the library fetches images and fonts) are left out.
@@ -398,7 +402,12 @@ function recorder(postbox, host) {
   const list = [];
   const trail = [];
   let quiet = 0;
-  const add = (e) => { if (!quiet) pushLog(list, { ...e, at: Date.now() }); };
+  let diag = LOG_CEILING;
+  const add = (e) => {
+    if (quiet || !logEnabled(e.kind, diag)) return;
+    list.push({ ...fitLog(e), at: Date.now() });
+    trimLogs(list, diag);
+  };
   const abs = (u) => { try { return cleanUrl(new URL(String(u), location.href).href) ?? undefined; } catch { return undefined; } };
   const mine = (u) => { try { return new URL(String(u), location.href).origin === postbox; } catch { return false; } };
   addEventListener("error", (e) => {
@@ -416,12 +425,13 @@ function recorder(postbox, host) {
     globalThis.fetch = function (input, init) {
       const url = input instanceof Request ? input.url : String(input);
       const method = String(init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      const t0 = performance.now();
       const p = f.call(globalThis, input, init);
       if (mine(url)) return p;
       // The page gets the same answer or the same rejection; a rejection it leaves unhandled still reports as one.
       return p.then(
-        (r) => { if (!r.ok) add({ kind: "request", method, url: abs(r.url || url), status: r.status, message: r.statusText || "" }); return r; },
-        (err) => { if (err?.name !== "AbortError") add({ kind: "request", method, url: abs(url), status: 0, message: errText(err) }); throw err; });
+        (r) => { if (!r.ok) add(requestEntry(method, abs(r.url || url), r.status, r.statusText || "", performance.now() - t0, requestId((n) => r.headers.get(n)))); return r; },
+        (err) => { if (err?.name !== "AbortError") add(requestEntry(method, abs(url), 0, errText(err), performance.now() - t0)); throw err; });
     };
   }
   const X = globalThis.XMLHttpRequest?.prototype;
@@ -433,9 +443,11 @@ function recorder(postbox, host) {
     X.send = function () {
       const m = seen.get(this);
       if (m && !mine(m.url)) {
-        this.addEventListener("load", () => { if (this.status >= 400) add({ kind: "request", method: m.method, url: abs(this.responseURL || m.url), status: this.status, message: this.statusText || "" }); });
-        this.addEventListener("error", () => add({ kind: "request", method: m.method, url: abs(m.url), status: 0, message: "network error" }));
-        this.addEventListener("timeout", () => add({ kind: "request", method: m.method, url: abs(m.url), status: 0, message: "timeout" }));
+        const t0 = performance.now();
+        const ms = () => performance.now() - t0;
+        this.addEventListener("load", () => { if (this.status >= 400) add(requestEntry(m.method, abs(this.responseURL || m.url), this.status, this.statusText || "", ms(), requestId((n) => this.getResponseHeader(n)))); });
+        this.addEventListener("error", () => add(requestEntry(m.method, abs(m.url), 0, "network error", ms())));
+        this.addEventListener("timeout", () => add(requestEntry(m.method, abs(m.url), 0, "timeout", ms())));
       }
       return send.apply(this, arguments);
     };
@@ -471,7 +483,11 @@ function recorder(postbox, host) {
     if (!(el instanceof Element) || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || e.composedPath().includes(host)) return;
     step({ kind: "change", name: fieldName(el.tagName, el.id, [...el.classList], el.getAttribute("name") ?? "") });
   }, true);
-  return { list, trail, quietly: async (task) => { quiet++; try { return await task(); } finally { quiet--; } } };
+  return {
+    list, trail,
+    apply: (d) => { diag = d; trimLogs(list, diag); },
+    quietly: async (task) => { quiet++; try { return await task(); } finally { quiet--; } },
+  };
 }
 
 // ---------- widget ----------
@@ -493,6 +509,31 @@ export function start(script, queue = []) {
     return limits;
   };
 
+  // The mailbox settings this part of the widget reads: the extra mask selectors, the notice, the image retention and the diagnostics caps.
+  // Until they arrive, only the fixed masks apply. A call that fails is tried again at the next open or send, and meanwhile
+  // the widget takes no screenshot (it cannot tell what the mailbox masks) and sends no element text; the recorder keeps 20 entries of each group.
+  let notice = null;
+  let imageDays = 90;
+  let config = null; // the call in flight, or null: not called yet, or the last one failed
+  /** Resolves true when the settings were read, false when they could not be. Never rejects. */
+  const loadConfig = () => (config ??= (() => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    return fetch(`${origin}/api/config`, { ...fetchInit, headers: { "X-Project-Key": key }, signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .finally(() => clearTimeout(timer))
+      .then((j) => {
+        if (!j || typeof j !== "object") { config = null; if (!policyKnown) rec?.apply(readDiagnostics()); return false; }
+        masks = maskList(j.privacy?.maskSelectors);
+        notice = typeof j.privacy?.notice === "string" && j.privacy.notice.trim() ? j.privacy.notice : null;
+        imageDays = Number.isInteger(j.privacy?.imageRetentionDays) && j.privacy.imageRetentionDays > 0 ? j.privacy.imageRetentionDays : 90;
+        policyKnown = true;
+        rec?.apply(readDiagnostics(j.diagnostics));
+        if (dlg.open && S.step === "consent") render(readDraft().text || ""); // the first panel may open before the answer
+        return true;
+      });
+  })());
+
   const host = h("div", { "data-postbox": "" });
   // The page's CSS still reaches the host element itself; keep it out of the layout whatever the page says about divs.
   host.style.setProperty("display", "contents", "important");
@@ -507,6 +548,7 @@ export function start(script, queue = []) {
   }, icon("bubble"));
   fab.hidden = !showButton(d.button || "auto", location.hostname, tester);
   const rec = fab.hidden ? null : recorder(origin, host);
+  if (rec) loadConfig(); // the diagnostics caps and the mask selectors; the recorder already runs with the most a mailbox may keep
   const dlg = h("dialog", { class: "panel", "aria-labelledby": "pb-title" });
   root.append(fab, dlg);
   // Picked on every open (sites switch language without a reload); the host's lang reaches screen readers.
@@ -631,6 +673,7 @@ export function start(script, queue = []) {
     S.at = { x: scrollX, y: scrollY }; // where the screenshot was taken; marking happens at the same place
     shoot(); // measured before the panel opens; the clone itself skips the widget
     loadLimits();
+    loadConfig();
     S.step = store.get(KEY.consent) === "1" ? "form" : "consent";
     render(draft.text || "");
     fab.classList.add("away"); // under the scrim anyway; still focusable, so closing can give it focus back
@@ -641,8 +684,10 @@ export function start(script, queue = []) {
   function shoot() {
     const run = S.run;
     S.base = null; S.shot = "pending";
-    const task = () => capture(host);
-    S.baseTask = (rec ? rec.quietly(task) : task()).then(
+    const task = () => (rec ? rec.quietly(() => capture(host)) : capture(host));
+    // The mailbox's mask selectors must be known before anything is measured: a secret must not reach the picture.
+    const ready = () => loadConfig().then((ok) => { if (!ok) throw new Error("the mailbox settings could not be read"); return task(); });
+    S.baseTask = (policyKnown ? task() : ready()).then(
       (c) => { if (run === S.run) S.base = c; },
       (e) => console.warn("Postbox: screenshot failed.", e));
     redraw();
@@ -697,7 +742,7 @@ export function start(script, queue = []) {
     const head = h("div", { class: "head" }, h("h2", { id: "pb-title" }, t.title), h("button", { class: "x", type: "button", title: t.close, "aria-label": t.close, onclick: close }, icon("close")));
     let body;
     if (S.step === "consent") {
-      body = h("div", { class: "body" }, h("p", {}, t.consent), h("button", {
+      body = h("div", { class: "body" }, h("p", {}, t.consent.replace("{days}", String(imageDays))), notice ? h("p", { class: "notice" }, notice) : null, h("button", {
         class: "primary", type: "button", autofocus: true,
         onclick: () => { store.set(KEY.consent, "1"); S.step = "form"; render(text); ui.text.focus(); },
       }, t.consentOk));
@@ -734,6 +779,7 @@ export function start(script, queue = []) {
       ui.shot, ui.includeRow, ui.marks, ui.tiles, ui.file,
       h("p", { class: "ctx" }, `${t.context}: ${[c.screen, c.device, rec?.list.length ? t.logs.replace("{n}", String(rec.list.length)) : null,
         rec?.trail.length ? t.steps.replace("{n}", String(rec.trail.length)) : null].filter(Boolean).join(" · ")}`),
+      notice ? h("p", { class: "ctx notice" }, notice) : null,
       ui.err, ui.send);
     paintShot();
     paintTiles();
@@ -1048,6 +1094,7 @@ export function start(script, queue = []) {
     busy(true);
     try {
       const l = await loadLimits();
+      await loadConfig(); // the caps of the diagnostics apply to what goes with the letter
       await S.pics.idle(); // images still being prepared go with the letter
       // Wait for the screenshot with the current marks (removing one meanwhile starts a newer one).
       for (let task; S.include && task !== S.shotTask;) { task = S.shotTask; await task; }

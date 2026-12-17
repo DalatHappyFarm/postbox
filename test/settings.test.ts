@@ -290,10 +290,10 @@ describe("the public config and the redacted document", () => {
     const stored = (await sealSettings(draft, KEY))!;
     const cfg = publicConfig(effectiveSettings(stored, DEFAULTS));
     expect(Object.keys(cfg)).toEqual(["form", "privacy", "diagnostics", "widget", "access"]);
-    expect(cfg.privacy).toEqual({ maskSelectors: [".p"], notice: "Hi" });
+    expect(cfg.privacy).toEqual({ maskSelectors: [".p"], notice: "Hi", imageRetentionDays: 90 });
     expect(cfg.access).toEqual({ allowAnonymous: false });
     const text = JSON.stringify(cfg);
-    for (const hidden of ["botToken", "a.example.com", "rateLimits", "123:abc", "channels", "enc"]) expect(text).not.toContain(hidden);
+    for (const hidden of ["botToken", "a.example.com", "rateLimits", "123:abc", "channels", "enc", "closedLetterRetentionDays"]) expect(text).not.toContain(hidden);
   });
 
   it("redactSettings shows set or not set, never a value or ciphertext", async () => {

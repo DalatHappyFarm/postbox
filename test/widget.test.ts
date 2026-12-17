@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, thumbFits, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos } from "../public/widget/lib.js";
+import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, thumbFits, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos, FIXED_MASK, maskList, matchesMask, holdsMask, maskedElements, LOG_CEILING, readDiagnostics, logEnabled, trimLogs, fitLog, requestId, requestEntry } from "../public/widget/lib.js";
 // Fake tokens built from parts, so secret scanners do not flag a literal token in the source.
 const FAKE_JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
 const SHORT_JWT = ["eyJhbGciOiJIUzI1NiJ9", "abc", "def"].join(".");
@@ -197,6 +197,8 @@ group("web widget helpers", () => {
       expect(keys(STRINGS[lang]).sort(), lang).toEqual(keys(STRINGS.en).sort());
       for (const k of keys(STRINGS[lang])) expect(k.split(".").reduce((o: any, x) => o[x], STRINGS[lang]), `${lang}.${k}`).toMatch(/\S/);
       for (const k of ["logs", "steps", "markFull", "removeMark", "hideFull", "hidden"] as const) expect(STRINGS[lang][k], `${lang}.${k}`).toContain("{n}");
+      expect(STRINGS[lang].consent, `${lang}.consent`).toContain("{days}"); // the mailbox sets the days, so the text must not say a number
+      expect(STRINGS[lang].consent, `${lang}.consent`).not.toMatch(/\b90\b/);
     }
     expect([pickLang("vi", "en"), pickLang(undefined, "vi-VN"), pickLang("", "", ["vi", "en"]), pickLang(undefined, "en", ["vi"]), pickLang(undefined, undefined, [])]).toEqual(["vi", "vi", "vi", "en", "en"]);
     // A language it does not speak passes to the next one; region tags and underscores match their language.
@@ -472,5 +474,127 @@ group("empty note error", () => {
     const send = src.slice(src.indexOf("async function send()"));
     expect(send).toMatch(/if \(!text\) \{[^}]*setNoteError\(t\.errors\.empty\)/);
     expect(send).not.toMatch(/setError\(t\.errors\.empty\)/);
+  });
+});
+
+// The privacy and diagnostics settings of a mailbox, as the widget applies them (docs/settings.md).
+group("mask selectors", () => {
+  const BAD = "!!not a selector"; // the fakes below throw on it, as querySelector does on a selector it cannot parse
+  const check = (sel: string) => { if (sel === BAD) throw new SyntaxError("not a valid selector"); };
+  const el = (matches: string[], holds: string[] = []) => ({
+    matches: (sel: string) => { check(sel); return matches.includes(sel); },
+    querySelector: (sel: string) => { check(sel); return holds.includes(sel) ? {} : null; },
+  });
+
+  it("always has the password, card and data-postbox-mask selectors, first, whatever the mailbox sends", () => {
+    expect(FIXED_MASK).toEqual(['input[type="password"]', '[autocomplete^="cc-"]', "[data-postbox-mask]"]);
+    expect(maskList()).toEqual(FIXED_MASK);
+    for (const none of [undefined, null, [], "a", 7, {}]) expect(maskList(none), String(none)).toEqual(FIXED_MASK);
+    expect(maskList([".price", "#card"])).toEqual([...FIXED_MASK, ".price", "#card"]);
+    expect(maskList([".a", 7, null, "", "  ", ".b"])).toEqual([...FIXED_MASK, ".a", ".b"]); // only text counts
+    expect(maskList([".price"]).slice(0, 3)).toEqual(FIXED_MASK);
+  });
+
+  it("matches an element against the fixed list and the mailbox's selectors", () => {
+    const list = maskList([".price", "#card-number"]);
+    for (const hit of ['input[type="password"]', '[autocomplete^="cc-"]', "[data-postbox-mask]", ".price", "#card-number"]) expect(matchesMask(el([hit]), list), hit).toBe(true);
+    expect(matchesMask(el([".total"]), list)).toBe(false);
+    expect(matchesMask(el([".price"]), maskList())).toBe(false); // an extra selector the mailbox does not have covers nothing
+    expect(matchesMask(el(["[data-postbox-mask]"]), maskList())).toBe(true);
+  });
+
+  it("skips a selector the browser cannot parse, and the others still apply", () => {
+    const list = maskList([BAD, ".price"]);
+    expect(matchesMask(el([".price"]), list)).toBe(true);
+    expect(matchesMask(el(["[data-postbox-mask]"]), list)).toBe(true); // the fixed list is before it
+    expect(matchesMask(el([".total"]), list)).toBe(false); // no throw
+    expect(holdsMask(el([], [".price"]), list)).toBe(true);
+    expect(holdsMask(el([], []), list)).toBe(false);
+    expect(holdsMask(el([], ["[data-postbox-mask]"]), maskList([BAD]))).toBe(true);
+    const page = { querySelectorAll: (sel: string) => { check(sel); return ({ ".price": ["p1", "p2"], "[data-postbox-mask]": ["m1"], "#x": ["p2"] } as Record<string, string[]>)[sel] ?? []; } };
+    expect(maskedElements(page, maskList([BAD, ".price", "#x"]))).toEqual(["m1", "p1", "p2"]); // each element once
+    expect(maskedElements(page, maskList([BAD]))).toEqual(["m1"]);
+  });
+
+  it("the widget reads the mask through these helpers only, so no code path can use the mailbox's list without the fixed one", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const src = await readFile(new URL("../public/widget/app.js", import.meta.url), "utf8");
+    expect(src).not.toMatch(/\bMASK\b/);
+    expect(src).toContain("masks = maskList(j.privacy?.maskSelectors)");
+    expect(src).toContain("maskedElements(document, masks)"); // the screenshot
+    expect(src).toContain("matchesMask(n, masks)"); // the text of marks and steps
+    expect(src).toMatch(/let masks = maskList\(\);/); // starts with the fixed list only
+    expect(src).toMatch(/!policyKnown \|\| holdsInput/); // no text of an element before the settings are known
+    expect(src).toContain("the mailbox settings could not be read"); // no screenshot when they cannot be read
+    // the notice is text, never markup
+    expect(src).not.toMatch(/\.innerHTML\s*=|insertAdjacentHTML\(/);
+    expect(src).toMatch(/h\("p", \{ class: "notice" \}, notice\)/);
+  });
+});
+
+group("diagnostics in the widget", () => {
+  const e = (kind: string, n: number) => ({ kind, message: `${kind}${n}`, at: n });
+  const caps = (c: [boolean, number], n: [boolean, number]) => ({ console: { enabled: c[0], max: c[1] }, network: { enabled: n[0], max: n[1] } });
+
+  it("reads the mailbox settings over the defaults: on, 20 of each", () => {
+    expect(readDiagnostics(undefined)).toEqual(caps([true, 20], [true, 20]));
+    expect(readDiagnostics({ console: { enabled: false, max: 5 }, network: { max: 50 } })).toEqual(caps([false, 5], [true, 50]));
+    expect(readDiagnostics({ console: { enabled: "no", max: 51 }, network: { enabled: true, max: -1 } })).toEqual(caps([true, 20], [true, 20])); // a bad value keeps the default
+    expect(readDiagnostics({ console: { max: 0 } }).console).toEqual({ enabled: true, max: 0 });
+    expect(LOG_CEILING).toEqual(caps([true, 50], [true, 50])); // before the settings arrive
+  });
+
+  it("keeps the newest `max` of each group in order, and a group that is off holds nothing", () => {
+    const list = [e("error", 1), e("request", 2), e("console", 3), e("resource", 4), e("request", 5), e("rejection", 6), e("request", 7)];
+    expect(trimLogs([...list], caps([true, 2], [true, 2])).map((x: { at: number }) => x.at)).toEqual([3, 5, 6, 7]); // console: 3 and 6; network: 5 and 7
+    expect(trimLogs([...list], caps([true, 50], [true, 1])).map((x: { at: number }) => x.at)).toEqual([1, 3, 6, 7]);
+    expect(trimLogs([...list], caps([false, 50], [true, 50])).map((x: { kind: string }) => x.kind)).toEqual(["request", "resource", "request", "request"]);
+    expect(trimLogs([...list], caps([true, 50], [false, 50])).map((x: { kind: string }) => x.kind)).toEqual(["error", "console", "rejection"]);
+    expect(trimLogs([...list], caps([false, 20], [false, 20]))).toEqual([]);
+    expect(trimLogs([...list], caps([true, 0], [true, 0]))).toEqual([]);
+    expect(trimLogs([{ kind: "unknown", message: "x", at: 1 }], caps([true, 5], [true, 5]))).toEqual([]);
+    const same = [...list];
+    expect(trimLogs(same, LOG_CEILING)).toBe(same); // in place
+    expect(same).toHaveLength(7);
+  });
+
+  it("says whether a kind is recorded", () => {
+    expect([logEnabled("error", caps([true, 5], [false, 5])), logEnabled("request", caps([true, 5], [false, 5])), logEnabled("resource", caps([true, 5], [true, 5]))]).toEqual([true, false, true]);
+    expect(logEnabled("console", caps([true, 0], [true, 5]))).toBe(false); // max 0 records nothing
+    expect(logEnabled("nope", LOG_CEILING)).toBe(false);
+  });
+
+  it("keeps the id of a request from the first header the page may read, and nothing odd", () => {
+    const headers = (h: Record<string, string>) => (name: string) => h[name] ?? null;
+    expect(requestId(headers({ "x-request-id": "req_8f2a91" }))).toBe("req_8f2a91");
+    expect(requestId(headers({ "cf-ray": "8a1b2c3d4e5f6789-SIN", "x-vercel-id": "sin1::abc" }))).toBe("8a1b2c3d4e5f6789-SIN");
+    expect(requestId(headers({ "x-vercel-id": "sin1::iad1::abcde-1700000000000-0123456789ab" }))).toBe("sin1::iad1::abcde-1700000000000-0123456789ab");
+    expect(requestId(headers({ "x-request-id": "bad id;<b>", "cf-ray": "8a1b-SIN" }))).toBe("8a1b-SIN"); // an odd value is passed over
+    expect(requestId(headers({ "x-request-id": "x".repeat(101) }))).toBeUndefined();
+    expect(requestId(headers({}))).toBeUndefined(); // a header the page may not read answers null
+  });
+
+  it("builds a request entry with the method, address, status, duration and id, and nothing else", () => {
+    expect(requestEntry("POST", "https://api.example.com/cart", 502, "Bad Gateway", 1234.6, "req_1")).toEqual({
+      kind: "request", method: "POST", url: "https://api.example.com/cart", status: 502, message: "Bad Gateway", duration_ms: 1235, request_id: "req_1",
+    });
+    const noAnswer = requestEntry("GET", "https://api.example.com/x", 0, "timeout", -3);
+    expect(noAnswer).toEqual({ kind: "request", method: "GET", url: "https://api.example.com/x", status: 0, message: "timeout", duration_ms: 0 });
+    expect(noAnswer).not.toHaveProperty("request_id");
+    expect(Object.keys(requestEntry("GET", "u", 500, "", 1, "id")).sort()).toEqual(["duration_ms", "kind", "message", "method", "request_id", "status", "url"]); // never a body, header or cookie
+  });
+
+  it("redacts the secret values of a request address through cleanUrl, whatever the name", () => {
+    const query = ["token", "key", "secret", "password", "auth", "code", "session", "sig"].map((k) => `${k}=v1`).join("&");
+    expect(cleanUrl(`https://api.example.com/v1/items?page=2&${query}`)).toBe(`https://api.example.com/v1/items?page=2&${["token", "key", "secret", "password", "auth", "code", "session", "sig"].map((k) => `${k}=redacted`).join("&")}`);
+    expect(cleanUrl("https://api.example.com/v1/items?cursor=Kf93LmQp0Zx7TnV2aB8c&q=ao")).toBe("https://api.example.com/v1/items?cursor=redacted&q=ao"); // a long random value
+    expect(cleanUrl("https://u:p@example.com/v1/items/9f2c1a7be44d0a1c3f5e")).toBe("https://example.com/v1/items/:id"); // credentials and a secret path segment
+  });
+
+  it("cuts a long string to what the server keeps, so 100 entries stay far under the meta limit", () => {
+    const long = fitLog({ kind: "error", message: "m".repeat(900), source: "s".repeat(900), url: "u".repeat(2000), method: "GET" });
+    expect([long.message.length, long.source.length, long.url.length, long.method]).toEqual([300, 300, 500, "GET"]);
+    expect(fitLog({ kind: "request", message: "" })).toEqual({ kind: "request", message: "" });
+    expect(fitLog({ kind: "console" })).toEqual({ kind: "console", message: "" });
   });
 });

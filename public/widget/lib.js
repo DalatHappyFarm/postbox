@@ -272,6 +272,55 @@ export function logsForSend(list, now) {
   return list.map(({ at, ...e }) => ({ ...e, seconds_before: Math.max(0, Math.round((now - at) / 1000)) }));
 }
 
+// What the mailbox allows (diagnostics in GET /api/config): console is errors, rejections and console.error; network is failed requests and files.
+const GROUP = { error: "console", rejection: "console", console: "console", resource: "network", request: "network" };
+/** The most a mailbox may keep per group. Before the settings arrive the widget records up to this, so an early error is not lost. */
+export const LOG_CEILING = { console: { enabled: true, max: 50 }, network: { enabled: true, max: 50 } };
+
+/** The mailbox's diagnostics settings over the defaults (on, 20 of each); a value that is not valid keeps the default. */
+export function readDiagnostics(j) {
+  const o = j && typeof j === "object" ? j : {};
+  const one = (v) => ({ enabled: typeof v?.enabled === "boolean" ? v.enabled : true, max: Number.isInteger(v?.max) && v.max >= 0 && v.max <= 50 ? v.max : LOG_MAX });
+  return { console: one(o.console), network: one(o.network) };
+}
+
+/** Whether entries of this kind are recorded at all. */
+export const logEnabled = (kind, diag) => { const d = diag[GROUP[kind]]; return !!d && d.enabled && d.max > 0; };
+
+/** In place: drops the entries of a group that is off, and keeps the newest `max` of each group. */
+export function trimLogs(list, diag) {
+  const left = { console: diag.console.enabled ? diag.console.max : 0, network: diag.network.enabled ? diag.network.max : 0 };
+  const keep = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const g = GROUP[list[i].kind];
+    if (g && left[g] > 0) { left[g]--; keep.push(list[i]); }
+  }
+  list.splice(0, list.length, ...keep.reverse());
+  return list;
+}
+
+/** The server keeps only this much of each string; more would only make the letter larger. */
+export function fitLog(e) {
+  const out = { ...e, message: String(e.message ?? "").slice(0, LOG_TEXT) };
+  if (e.source) out.source = e.source.slice(0, LOG_TEXT);
+  if (e.url) out.url = e.url.slice(0, 500);
+  return out;
+}
+
+const REQUEST_ID_HEADERS = ["x-request-id", "cf-ray", "x-vercel-id"];
+/** The id the server gave a response, from the first of these headers that is there and that the page may read (`get(name)` gives null for the others). */
+export function requestId(get) {
+  for (const name of REQUEST_ID_HEADERS) {
+    const v = get(name);
+    if (typeof v === "string" && /^[\w.:/+=-]{1,100}$/.test(v.trim())) return v.trim();
+  }
+  return undefined;
+}
+
+/** A failed request as it is logged: method, address, status, how long it took and the request id; never a body, a cookie or another header. `url` is already cleaned (cleanUrl). */
+export const requestEntry = (method, url, status, message, ms, id) =>
+  ({ kind: "request", method, url, status, message, duration_ms: Math.max(0, Math.round(ms)), ...(id ? { request_id: id } : {}) });
+
 const PLAIN_ID = /^[A-Za-z][\w-]{0,63}$/;
 /**
  * A CSS selector for an element: tag names with :nth-of-type where siblings share a tag, starting from the nearest
@@ -315,6 +364,27 @@ export function fieldName(tag, id, classes = [], nameAttr = "") {
   if (id && PLAIN_ID.test(id)) return shortName(tag, id, classes);
   const name = String(nameAttr ?? "").replace(/["\\]/g, "").slice(0, 60);
   return name ? `${tag.toLowerCase()}[name="${name}"]` : shortName(tag, id, classes);
+}
+
+// ---- what is covered: always password and card fields and data-postbox-mask, and the mailbox's own selectors ----
+
+/** Covered in the screenshot and left out of the text of marks and steps. No setting turns these off. */
+export const FIXED_MASK = ['input[type="password"]', '[autocomplete^="cc-"]', "[data-postbox-mask]"];
+/** The fixed selectors, then the mailbox's own (privacy.maskSelectors in GET /api/config); anything that is not text is dropped. */
+export const maskList = (extra) => [...FIXED_MASK, ...(Array.isArray(extra) ? extra.filter((x) => typeof x === "string" && x.trim()) : [])];
+// A selector this browser cannot parse throws: it is skipped, and the others still apply.
+const anySelector = (list, test) => list.some((x) => { try { return test(x); } catch { return false; } });
+/** Whether the element is covered by one of the selectors. */
+export const matchesMask = (el, list) => anySelector(list, (x) => el.matches(x));
+/** Whether the element holds a covered one, so its own text would include what is covered. */
+export const holdsMask = (el, list) => anySelector(list, (x) => !!el.querySelector(x));
+/** Every element under `root` that one of the selectors covers. */
+export function maskedElements(root, list) {
+  const found = new Set();
+  for (const x of list) {
+    try { root.querySelectorAll(x).forEach((el) => found.add(el)); } catch { /* an invalid selector covers nothing */ }
+  }
+  return [...found];
 }
 
 // ---- marks: the parts of the page the tester marked, numbered like their frames on the screenshot ----
@@ -406,7 +476,7 @@ export function errorKey(status, error) {
 export const STRINGS = {
   en: {
     button: "Send feedback", move: "drag to move", title: "Send feedback", close: "Close",
-    consent: "Your note, a screenshot of this page, any images you add and the parts of the page you mark go to the team that builds this site. With them go this page's address, your browser, system, screen size and language, the page's recent errors, your last clicks on it (never what you type) and a random device id kept in this browser. Images are deleted after 90 days.",
+    consent: "Your note, a screenshot of this page, any images you add and the parts of the page you mark go to the team that builds this site. With them go this page's address, your browser, system, screen size and language, the page's recent errors, your last clicks on it (never what you type) and a random device id kept in this browser. Images are deleted after {days} days.",
     consentOk: "OK, continue",
     kinds: { bug: "Bug", idea: "Idea", other: "Other" }, kindLabel: "Kind",
     placeholder: "What happened, or what would help?", textLabel: "Your note",
@@ -429,7 +499,7 @@ export const STRINGS = {
   },
   vi: {
     button: "Gửi góp ý", move: "kéo để di chuyển", title: "Gửi góp ý", close: "Đóng",
-    consent: "Ghi chú, ảnh chụp trang này, ảnh bạn thêm và các phần của trang bạn đánh dấu sẽ được gửi cho đội làm website. Gửi kèm: địa chỉ trang này, trình duyệt, hệ điều hành, kích thước màn hình và ngôn ngữ của bạn, các lỗi gần đây của trang, các thao tác gần nhất của bạn trên trang (không gồm nội dung bạn gõ) và một mã thiết bị ngẫu nhiên lưu trong trình duyệt này. Ảnh được xoá sau 90 ngày.",
+    consent: "Ghi chú, ảnh chụp trang này, ảnh bạn thêm và các phần của trang bạn đánh dấu sẽ được gửi cho đội làm website. Gửi kèm: địa chỉ trang này, trình duyệt, hệ điều hành, kích thước màn hình và ngôn ngữ của bạn, các lỗi gần đây của trang, các thao tác gần nhất của bạn trên trang (không gồm nội dung bạn gõ) và một mã thiết bị ngẫu nhiên lưu trong trình duyệt này. Ảnh được xoá sau {days} ngày.",
     consentOk: "Đồng ý, tiếp tục",
     kinds: { bug: "Lỗi", idea: "Ý tưởng", other: "Khác" }, kindLabel: "Loại",
     placeholder: "Có gì chưa ổn, hoặc điều gì sẽ giúp bạn?", textLabel: "Ghi chú của bạn",
