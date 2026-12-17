@@ -13,6 +13,7 @@ const CAPTURE_TIMEOUT_MS = 15_000;
 const CONFIG_TIMEOUT_MS = 2_500; // the panel opens without the mailbox's settings after this
 const SHIFT = "data-postbox-shift";
 const RED = "#e5484d";
+const MASK_PAD = 4;
 const GREY = "#8e8e93"; // what covers a secret, in the screenshot and on the page while marking
 // What is covered (lib.js maskList): password and card fields and data-postbox-mask always, then the mailbox's selectors once the settings are read.
 let masks = maskList();
@@ -350,7 +351,11 @@ async function capture(host) {
     g.drawImage(canvas, 0, 0);
     const k = canvas.width / W;
     g.fillStyle = GREY;
-    for (const r of covered) g.fillRect(Math.floor(r.left * k), Math.floor(r.top * k), Math.ceil(r.width * k), Math.ceil(r.height * k));
+    // Glyphs (descenders, italics) can paint outside their element's box, so the cover reaches MASK_PAD px past it.
+    for (const r of covered) {
+      const x = Math.floor((r.left - MASK_PAD) * k), y = Math.floor((r.top - MASK_PAD) * k);
+      g.fillRect(x, y, Math.ceil((r.right + MASK_PAD) * k) - x, Math.ceil((r.bottom + MASK_PAD) * k) - y);
+    }
     return { canvas: out, k, w: W, h: H };
   } finally {
     for (const n of marked) n.removeAttribute(SHIFT);
