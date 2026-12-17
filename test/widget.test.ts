@@ -777,7 +777,7 @@ group("widget launcher position", () => {
 
 // The loader is a classic script that dynamic-imports the panel; the test runs it in a sandbox with the import replaced by a stub.
 group("widget loader", () => {
-  const run = async (data: Record<string, string> = {}, existing = false) => {
+  const run = async (data: Record<string, string> = {}, existing: boolean | object = false) => {
     const { readFile } = await import("node:fs/promises");
     const src = await readFile(new URL("../public/widget.js", import.meta.url), "utf8");
     expect(src.match(/\bimport\(/g)).toHaveLength(1);
@@ -786,7 +786,7 @@ group("widget loader", () => {
     const imported: string[] = [];
     const timers: (() => void)[] = [];
     const me = { src: "https://hub.example.com/widget.js", dataset: data };
-    const win: any = existing ? { Postbox: { marker: true } } : {};
+    const win: any = existing === true ? { Postbox: { marker: true } } : existing ? { Postbox: existing } : {};
     const sandbox = {
       window: win, document: { currentScript: me, querySelector: () => null }, URL, setTimeout: (fn: () => void) => { timers.push(fn); },
       console: { warn: (m: string) => warned.push(m) },
@@ -845,6 +845,23 @@ group("widget loader", () => {
     const ok = await run({ key: "pbk_test" });
     ok.timers.forEach((t) => t()); // started: nothing to warn about
     expect(ok.warned).toEqual([]);
+  });
+
+  it("takes over the stub of a page that called Postbox before the async script ran, in order", async () => {
+    // The stub of docs/web-widget.md: each call is kept as [method, args] in q.
+    const stub = { q: [["init", [{ key: "pbk_early" }]], ["identify", [{ id: "42" }]], ["open", ["bug"]], ["unknown", [1]]] };
+    const w = await run({}, stub);
+    expect(w.win.Postbox).not.toBe(stub);
+    await w.loaded();
+    expect(w.imported).toHaveLength(1);
+    expect(w.started[0][2]).toEqual({ key: "pbk_early" });
+    expect(w.started[0][1]).toEqual([["identify", [{ id: "42" }]], ["open", ["bug"]]]);
+    w.timers.forEach((t) => t());
+    expect(w.warned).toEqual([]);
+    const tag = await run({ key: "pbk_tag" }, { q: [["init", [{ key: "pbk_early" }]]] });
+    await tag.loaded();
+    expect(tag.started).toHaveLength(1);
+    expect(tag.started[0][2]).toEqual({}); // the tag's data-key wins
   });
 
   it("does nothing when the page already has a Postbox, and keeps the tag's data-key when init comes too", async () => {
