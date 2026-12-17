@@ -3,7 +3,7 @@ import { MAX_PIXELS, stripJpeg } from "./jpeg.ts";
 import { blobStore, type BlobEnv, type BlobStore, type R2 } from "./blob.ts";
 import { clientIp, ipGroup } from "./ip.ts";
 import { CLOUDFLARE, type Platform } from "./platform.ts";
-import { readLimits, type Limits } from "./limits.ts";
+import { readLimits, tooBig, type Limits } from "./limits.ts";
 import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine, type LogCaps } from "./context.ts";
 import { checkFields } from "./fields.ts";
 import { sealSettings } from "./crypto-settings.ts";
@@ -13,11 +13,12 @@ import { MAX_ORIGINS, normalizeOrigin, originAllowed } from "./origins.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
 import { DEFAULT_SETTINGS, MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
 import { DbConflict, DbInvalid, type Project, type Row, type Store } from "./store.ts";
+import { MAX_UPLOADS_BODY, claimUploads, parseWanted, presign as presignAll } from "./uploads.ts";
 import { d1Store } from "./store-d1.ts";
 import { pgStore, type Sql } from "./store-pg.ts";
 
 export type { Row, Store, R2 };
-export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SETTINGS_KEY?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string; CLIENT_IP_HEADER?: string } & BlobEnv & { [K in keyof Limits]?: string | number };
+export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SETTINGS_KEY?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string; CLIENT_IP_HEADER?: string; DIRECT_UPLOAD?: string } & BlobEnv & { [K in keyof Limits]?: string | number };
 /** Work that may finish after the response (Pages: ctx.waitUntil), the fetch it uses, and the host (default Cloudflare); tests pass their own. */
 export type Deps = { wait: (p: Promise<unknown>) => void; fetch: typeof fetch; platform?: Platform };
 const DEFAULT_DEPS: Deps = { wait: () => {}, fetch: (...a) => fetch(...a) };
@@ -59,7 +60,7 @@ const fail = (status: number, error: string, headers: HeadersInit = {}) => json(
 
 const segments = (pathname: string) => pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
 /** The paths without a token: route() uses the same test to give its own errors their CORS headers. */
-const isPublic = (pathname: string, name: "submit" | "config") => { const s = segments(pathname); return s.length === 1 && s[0] === name; };
+const isPublic = (pathname: string, name: "submit" | "config" | "uploads") => { const s = segments(pathname); return s.length === 1 && s[0] === name; };
 
 export async function handle(req: Request, env: Env, store: Store, deps: Deps = DEFAULT_DEPS): Promise<Response> {
   const { pathname } = new URL(req.url);
@@ -67,18 +68,20 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
   const m = req.method;
   const L = readLimits(env);
   const blobs = blobStore(env, { fetch: deps.fetch, oidcToken: deps.platform?.oidcToken });
+  // Direct upload needs a store that can presign, and DIRECT_UPLOAD=off turns it off (a bucket that has no CORS rule for the widget).
+  const presign = env.DIRECT_UPLOAD?.trim().toLowerCase() === "off" ? undefined : blobs?.presignPut?.bind(blobs);
 
   if (seg[0] === "limits" && seg.length === 1 && m === "GET") {
     return json(
-      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_thumb_bytes: L.MAX_THUMB_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES },
+      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_thumb_bytes: L.MAX_THUMB_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES, upload: presign ? "direct" : "multipart" },
       200,
       { "cache-control": "public, max-age=3600", "access-control-allow-origin": "*" },
     );
   }
-  if (seg[0] === "submit" && seg.length === 1) {
+  if ((seg[0] === "submit" || seg[0] === "uploads") && seg.length === 1) {
     if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (m !== "POST") return fail(405, "method not allowed", CORS);
-    return submit(req, env, store, L, deps, blobs);
+    return seg[0] === "submit" ? submit(req, env, store, L, deps, blobs) : uploads(req, env, store, L, deps, presign);
   }
   if (seg[0] === "config" && seg.length === 1) {
     if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS_GET });
@@ -184,8 +187,16 @@ async function config(req: Request, store: Store, L: Limits) {
   return json(publicConfig(box.settings), 200, { ...CORS_GET, "cache-control": "no-store" });
 }
 
-async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps, blobs: BlobStore | null): Promise<Response> {
-  const bad = (status: number, error: string) => fail(status, error, CORS);
+type Admitted = { project: Project; settings: Effective; reporter: string; atLimit: boolean; log: () => Promise<void> };
+
+/**
+ * The checks that every public call which takes a letter or its images passes: key, origin, rate limits, a full mailbox.
+ * The caller logs the call with `log()`, so that each call counts once.
+ * `spare` is for a submit that says `?uploads=1`: its own uploads call has logged this letter already, so a counter that is exactly at its limit does not refuse yet.
+ * `atLimit` tells the submit that this happened, and the submit then decides after it has read the body.
+ * Without the flag, a counter at its limit refuses before any body is read.
+ */
+async function admit(req: Request, env: Env, store: Store, L: Limits, deps: Deps, bad: (status: number, error: string) => Response, spare = false): Promise<Admitted | Response> {
   // 1. key and rate limit first: a rejected caller costs no body read.
   // The origin check comes before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
   const box = await openMailbox(req, store, L, bad);
@@ -200,15 +211,40 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
   const ipHash = hex(await sha256(ip));
   const n = await store.rateCounts(reporter, ipHash, project.id, HOUR);
   const rate = S.access.rateLimits;
-  if (n.device >= rate.perDeviceHour || n.ip >= rate.perIpHour || n.project >= rate.perMailboxHour) return bad(429, "rate limit exceeded");
+  const room = spare ? 1 : 0;
+  const counts: [number, number][] = [[n.device, rate.perDeviceHour], [n.ip, rate.perIpHour], [n.project, rate.perMailboxHour]];
+  if (counts.some(([used, limit]) => used >= limit + room)) return bad(429, "rate limit exceeded");
   // Letters in status new never expire, so a flood would fill the database until the owner moves letters out of new.
   if ((await store.unreadCount(project.id)) >= L.MAX_NEW_LETTERS) return bad(429, "mailbox full");
   // ponytail: count-then-insert is not atomic, so a burst can overshoot the limit slightly; fine for a single-owner test tool.
-  // Logged before the body is read, so malformed floods count too.
-  await store.logSubmit(project.id, reporter, ipHash);
+  return { project, settings: S, reporter, atLimit: counts.some(([used, limit]) => used >= limit), log: () => store.logSubmit(project.id, reporter, ipHash) };
+}
 
-  const p = await parseLetter(req, blobs, L, bad, S.diagnostics, S);
-  if (p instanceof Response) return p;
+async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps, blobs: BlobStore | null): Promise<Response> {
+  const bad = (status: number, error: string) => fail(status, error, CORS);
+  const a = await admit(req, env, store, L, deps, bad, new URL(req.url).searchParams.get("uploads") === "1");
+  if (a instanceof Response) return a;
+  const { project, settings: S, reporter } = a;
+
+  // The staging objects of a direct upload are gone once the letter is stored, and also when the submit fails.
+  const staged: string[] = [];
+  const finish = (res: Response) => {
+    if (staged.length && blobs) deps.wait(blobs.delete(staged).catch((e) => console.error("staging delete failed:", e instanceof Error ? e.message : "unknown")));
+    return res;
+  };
+  // One letter counts once. A letter whose images came from an uploads call was counted there, so it logs nothing here.
+  // Every other submit logs, whatever its result, so malformed floods count too; a failed claim of fake ids logs as well.
+  let p: Letter | Response;
+  try {
+    p = await parseLetter(req, blobs, L, bad, S.diagnostics, S, staged);
+  } catch (e) {
+    await a.log();
+    throw e;
+  }
+  const counted = !(p instanceof Response) && staged.length > 0;
+  if (!counted) await a.log();
+  if (p instanceof Response) return finish(p);
+  if (a.atLimit && !counted) return bad(429, "rate limit exceeded");
 
   // Retention promised to users: each mailbox sets its days (settings.privacy); the ages here are for a mailbox that has no value.
   // ponytail: runs on submit, 200 letters per kind of work at most, so a mailbox with no new feedback keeps old data longer; move to a cron trigger if that matters.
@@ -218,11 +254,32 @@ async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Dep
     .catch((e) => console.error("image purge failed:", e instanceof Error ? e.message : "unknown")));
 
   const id = await saveLetter(blobs, store, project, p, "app", reporter);
-  if (id === null) return bad(500, "could not store images");
+  if (id === null) return finish(bad(500, "could not store images"));
   const letter = { id, kind: p.kind, text: p.text, screen: p.f.screen, platform: p.b.platform ?? null, marks: p.f.marks?.length ?? 0 };
   deps.wait(notifyNewLetter(env, store, project, letter, new URL(req.url).origin, deps.fetch)
     .catch((e) => console.error("notify failed:", e instanceof Error ? e.message : "unknown")));
-  return json({ id }, 201, CORS);
+  return finish(json({ id }, 201, CORS));
+}
+
+/** Step one of a direct upload: a presigned PUT for each image the browser wants to send. Step two is the submit, with `uploads`. */
+async function uploads(req: Request, env: Env, store: Store, L: Limits, deps: Deps, presign: NonNullable<BlobStore["presignPut"]> | undefined): Promise<Response> {
+  const bad = (status: number, error: string) => fail(status, error, CORS);
+  if (!presign) return bad(501, "direct upload is not available");
+  const a = await admit(req, env, store, L, deps, bad);
+  if (a instanceof Response) return a;
+  await a.log(); // before the body is read, so malformed floods count too
+  const cl = req.headers.get("content-length");
+  if (cl === null || !/^\d{1,15}$/.test(cl)) return bad(411, "content-length required");
+  if (Number(cl) > MAX_UPLOADS_BODY) return bad(413, "body too large");
+  let body: unknown;
+  try {
+    body = JSON.parse(await req.text());
+  } catch {
+    return bad(400, "invalid json");
+  }
+  const want = parseWanted(body, L);
+  if ("error" in want) return bad(want.status, want.error);
+  return json({ uploads: await presignAll(presign, want.ok) }, 200, { ...CORS, "cache-control": "no-store" });
 }
 
 type Letter = { b: Row; text: string; kind: string; f: Row; imgs: Img[]; thumb: Img | null };
@@ -230,8 +287,9 @@ type Letter = { b: Row; text: string; kind: string; f: Row; imgs: Img[]; thumb: 
 /**
  * Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping.
  * `S` (the mailbox settings) is given by the public submit: it checks the reporter fields against the form before any image is read.
+ * `staged` is given by the public submit too: it takes the `uploads` of a direct upload, and gets the keys of the staging objects to delete.
  */
-async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps, S?: Effective): Promise<Letter | Response> {
+async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps, S?: Effective, staged?: string[]): Promise<Letter | Response> {
   // 2. Content-Length guard before parsing.
   const multipart = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data");
   const cl = req.headers.get("content-length");
@@ -297,11 +355,16 @@ async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad
     f.fields = r.ok;
   }
 
-  // 3. counts and sizes, from the declared sizes, before any image byte is read.
-  if (files.length + (jsonShot !== null ? 1 : 0) > L.MAX_ATTACHMENTS) return bad(413, "too many images");
-  if (files.some((x) => x.blob.size > L.MAX_IMAGE_BYTES)) return bad(413, "image too large");
-  if (files.reduce((n, x) => n + x.blob.size, 0) > L.MAX_TOTAL_BYTES) return bad(413, "images too large together");
-  if (thumbBlob && thumbBlob.size > L.MAX_THUMB_BYTES) return bad(413, "thumb too large");
+  if (staged && b.uploads !== undefined) {
+    const got = await claimUploads(blobs, b.uploads, L, staged);
+    if ("error" in got) return bad(got.status, got.error);
+    files.push(...got.files);
+    thumbBlob = got.thumb ?? thumbBlob;
+  }
+
+  // 3. counts and sizes, from the declared sizes (for a direct upload, the real ones), before any image byte is decoded.
+  const big = tooBig(files.length + (jsonShot !== null ? 1 : 0), files.map((x) => x.blob.size), thumbBlob?.size ?? 0, L);
+  if (big) return bad(413, big);
 
   const raws: { kind: Img["kind"]; bytes: Uint8Array }[] = [];
   if (jsonShot !== null) {
@@ -679,12 +742,12 @@ async function createProject(req: Request, store: Store) {
 export async function route(req: Request, env: Env, platform: Platform = CLOUDFLARE): Promise<Response> {
   const { pathname } = new URL(req.url);
   // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit and config routes carries them.
-  const submitting = isPublic(pathname, "submit");
-  const cors = submitting ? CORS : isPublic(pathname, "config") ? CORS_GET : {};
+  const posting = isPublic(pathname, "submit") || isPublic(pathname, "uploads");
+  const cors = posting ? CORS : isPublic(pathname, "config") ? CORS_GET : {};
   if (!env.DB && !env.DATABASE_URL) {
     // /api/limits and the preflights need no database, so clients can use them even before the secrets are set.
     const noDb = new Proxy({} as Store, { get: () => async () => { throw new Error("no database"); } });
-    const open = (pathname === "/api/limits" && req.method === "GET") || ((submitting || isPublic(pathname, "config")) && req.method === "OPTIONS");
+    const open = (pathname === "/api/limits" && req.method === "GET") || ((posting || isPublic(pathname, "config")) && req.method === "OPTIONS");
     return open ? handle(req, env, noDb) : fail(500, "misconfigured", cors);
   }
   const later: Promise<unknown>[] = [];

@@ -4,7 +4,7 @@ export const MAX_EDGE = 1600;
 export const JPEG_QUALITY = 0.7;
 export const THUMB_EDGE = 320;
 export const THUMB_QUALITY = 0.6;
-export const DEFAULT_LIMITS = { max_attachments: 4, max_image_bytes: 5 * 1024 * 1024, max_total_bytes: 15 * 1024 * 1024, max_thumb_bytes: 64 * 1024, max_text: 4000 };
+export const DEFAULT_LIMITS = { max_attachments: 4, max_image_bytes: 5 * 1024 * 1024, max_total_bytes: 15 * 1024 * 1024, max_thumb_bytes: 64 * 1024, max_text: 4000, upload: "multipart" };
 const FIELD_MAX = { screen: 200, app_version: 200, build: 200, device: 200, os: 200, locale: 200, url: 2000, device_id: 200 };
 
 /** Long edge capped at max, never upscaled. */
@@ -59,10 +59,53 @@ export function makePhotos(changed = () => {}) {
 export const sendTimeout = (bytes) => Math.min(90_000, 20_000 + Math.ceil(bytes / (1024 * 1024)) * 10_000);
 
 const posInt = (v, d) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : d);
-/** Server limits (GET /api/limits) over the defaults; anything missing or invalid keeps the default. */
+/** Server limits (GET /api/limits) over the defaults; anything missing or invalid keeps the default. `upload` is "direct" only when the server says so (an older server has no field). */
 export function readLimits(j) {
   const o = j && typeof j === "object" ? j : {};
-  return Object.fromEntries(Object.entries(DEFAULT_LIMITS).map(([k, d]) => [k, posInt(o[k], d)]));
+  return Object.fromEntries(Object.entries(DEFAULT_LIMITS).map(([k, d]) => [k, k === "upload" ? (o[k] === "direct" ? "direct" : d) : posInt(o[k], d)]));
+}
+
+/** `fetch` that gives up after `ms` milliseconds: the request is aborted and the promise rejects. */
+export async function fetchWithin(ms, url, init = {}, fetchFn = fetch) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    return await fetchFn(url, { ...init, signal: ctl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const failed = (status, error = "") => ({ status, error });
+
+/**
+ * Direct upload: asks POST /api/uploads for a presigned URL for each part (`{kind, blob}`), then PUTs each blob to its URL, all at once.
+ * Returns `{uploads: [{id, kind}]}` for the submit, or `{status, error}` of the step that failed (status 0: no answer, or a timeout).
+ * `init` is for every request (no credentials, no referrer).
+ */
+export async function uploadParts(parts, { origin, key, deviceId, init = {} }, fetchFn = fetch) {
+  const files = parts.map((p) => ({ kind: p.kind, type: p.blob.type || "image/jpeg", bytes: p.blob.size }));
+  const headers = { "X-Project-Key": key, "X-Device-Id": deviceId, "Content-Type": "application/json" };
+  let res;
+  try {
+    res = await fetchWithin(sendTimeout(0), `${origin}/api/uploads`, { ...init, method: "POST", headers, body: JSON.stringify({ files }) }, fetchFn);
+  } catch {
+    return failed(0);
+  }
+  if (!res.ok) return failed(res.status, await res.json().then((j) => j.error, () => ""));
+  const slots = await res.json().then((j) => j?.uploads, () => null);
+  if (!Array.isArray(slots) || slots.length !== parts.length) return failed(500, "bad uploads answer");
+  const puts = await Promise.all(parts.map(async (p, n) => {
+    const { id, url, headers: sent } = slots[n] ?? {};
+    if (typeof id !== "string" || typeof url !== "string") return failed(500, "bad uploads answer");
+    try {
+      const r = await fetchWithin(sendTimeout(p.blob.size), url, { ...init, method: "PUT", headers: sent, body: p.blob }, fetchFn);
+      return r.ok ? null : failed(r.status, "upload failed");
+    } catch {
+      return failed(0);
+    }
+  }));
+  return puts.find(Boolean) ?? { uploads: parts.map((p, n) => ({ id: slots[n].id, kind: p.kind })) };
 }
 
 /** The list thumb is optional: it goes with the letter only when it fits the server's `max_thumb_bytes` (more gets a 413 for the whole letter). */

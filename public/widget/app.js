@@ -3,7 +3,7 @@
 // so it works under a strict CSP (no inline styles, no innerHTML) and the page's CSS cannot reach it.
 import {
   STRINGS, DEFAULT_LIMITS, MAX_EDGE, JPEG_QUALITY, THUMB_EDGE, THUMB_QUALITY,
-  pickLang, readLimits, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims, thumbFits,
+  pickLang, readLimits, fetchWithin, uploadParts, showButton, testerFlag, initialFab, snapFab, isDrag, cleanUrl, normalizeScreen, describe, buildMeta, errorKey, sendTimeout, slotsLeft, makePhotos, resizeDims, thumbFits,
   errText, pushLog, logsForSend, LOG_CEILING, readDiagnostics, logEnabled, trimLogs, fitLog, requestId, requestEntry, maskList, matchesMask, holdsMask, maskedElements, cssPath, openingTag, holdsInput, shortName, fieldName, TRAIL_MAX, MAX_MARKS, MAX_HIDES, BADGE, boxBetween, frameOf, placeBadges, holds, overlaps, styleSummary, TRANSPARENT,
   FIELD_LIMITS, NO_CONFIG, readConfig, withStrings, fieldLabel, cleanIdentity, cleanContext, mergeContext, planFields, fieldProblems, fieldsToSend, problemKey, serverFieldProblem, needsIdentity, serverOrigin,
 } from "./lib.js";
@@ -1206,6 +1206,14 @@ export function start(script, queue = [], init = {}) {
     for (const { control } of Object.values(ui.inputs ?? {})) control[control.tagName === "SELECT" ? "disabled" : "readOnly"] = on;
   }
 
+  /** Shows why a send failed: the status and the error of the server's answer (status 0: it did not answer). */
+  function refuse(status, err) {
+    if (status === 401) console.warn(`Postbox: the server refused the project key (${err}).`);
+    if (status === 403 && err === "origin not allowed") console.warn(`Postbox: ${location.origin} is not in this mailbox's allowed origins; add it with postbox project origins.`);
+    const field = serverFieldProblem(status, err);
+    if (!(field && showProblems([field]))) setError(t.errors[errorKey(status, err)]);
+  }
+
   async function send() {
     if (S.busy || !ui.text) return;
     const text = ui.text.value.trim();
@@ -1229,37 +1237,42 @@ export function start(script, queue = [], init = {}) {
       const blobs = [...(shot ? [shot] : []), ...S.pics.items.map((i) => i.blob)];
       const bytes = blobs.reduce((n, b) => n + b.size, 0);
       if (blobs.length > l.max_attachments || bytes > l.max_total_bytes) { setError(t.errors.tooLarge); return; }
-      const body = new FormData();
       const meta = buildMeta({ ...S.ctx, kind: S.kind, text, fields }, l.max_text);
       if (rec?.list.length) meta.logs = logsForSend(rec.list, Date.now());
       if (rec?.trail.length) meta.trail = logsForSend(rec.trail, Date.now());
       const marks = sentMarks();
       if (marks.length) meta.marks = marks;
-      body.set("meta", JSON.stringify(meta));
-      if (shot) body.append("screenshot", shot, "screenshot.jpg");
-      S.pics.items.forEach((i, n) => body.append("photo", i.blob, `photo-${n + 1}.jpg`));
-      if (blobs.length) {
-        const th = await toJpeg(blobs[0], THUMB_EDGE, THUMB_QUALITY).catch(() => null);
-        if (thumbFits(th, l)) body.append("thumb", th, "thumb.jpg");
+      const th = blobs.length ? await toJpeg(blobs[0], THUMB_EDGE, THUMB_QUALITY).catch(() => null) : null;
+      const thumb = thumbFits(th, l) ? th : null;
+      const headers = { "X-Project-Key": key, "X-Device-Id": S.ctx.device_id };
+      const direct = l.upload === "direct" && blobs.length > 0;
+      let body;
+      if (direct) {
+        // The images go straight to the bucket; the letter then carries only their ids.
+        const parts = [...(shot ? [{ kind: "screenshot", blob: shot }] : []), ...S.pics.items.map((i) => ({ kind: "photo", blob: i.blob })), ...(thumb ? [{ kind: "thumb", blob: thumb }] : [])];
+        const up = await uploadParts(parts, { origin, key, deviceId: S.ctx.device_id, init: fetchInit });
+        if (run !== S.run) return;
+        if (!up.uploads) { refuse(up.status, up.error); return; }
+        body = JSON.stringify({ ...meta, uploads: up.uploads });
+        headers["Content-Type"] = "application/json";
+      } else {
+        body = new FormData();
+        body.set("meta", JSON.stringify(meta));
+        if (shot) body.append("screenshot", shot, "screenshot.jpg");
+        S.pics.items.forEach((i, n) => body.append("photo", i.blob, `photo-${n + 1}.jpg`));
+        if (thumb) body.append("thumb", thumb, "thumb.jpg");
       }
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), sendTimeout(bytes));
       let res;
       try {
-        res = await fetch(`${origin}/api/submit`, { ...fetchInit, method: "POST", headers: { "X-Project-Key": key, "X-Device-Id": S.ctx.device_id }, body, signal: ctl.signal });
+        // ?uploads=1 tells the server that the uploads call counted this letter already (the rate limits count it once).
+        res = await fetchWithin(sendTimeout(direct ? 0 : bytes), `${origin}/api/submit${direct ? "?uploads=1" : ""}`, { ...fetchInit, method: "POST", headers, body });
       } catch {
         if (run === S.run) setError(t.errors.offline);
         return;
-      } finally {
-        clearTimeout(timer);
       }
       if (run !== S.run) return;
       if (!res.ok) {
-        const err = await res.json().then((j) => j.error, () => "");
-        if (res.status === 401) console.warn(`Postbox: the server refused the project key (${err}).`);
-        if (res.status === 403 && err === "origin not allowed") console.warn(`Postbox: ${location.origin} is not in this mailbox's allowed origins; add it with postbox project origins.`);
-        const field = serverFieldProblem(res.status, err);
-        if (!(field && showProblems([field]))) setError(t.errors[errorKey(res.status, err)]);
+        refuse(res.status, await res.json().then((j) => j.error, () => ""));
         return;
       }
       store.del(draftKey);

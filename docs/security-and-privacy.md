@@ -35,6 +35,13 @@ How Postbox protects your data and your testers' data, what it stores, and how l
   The admin token never reaches the phone.
 - Postbox accepts images by magic bytes and by the size in their header (at most 40 million pixels).
   It strips JPEG metadata (EXIF, GPS) on the server and keeps PNG metadata.
+- With S3-compatible storage, the web widget uploads images straight to the bucket (direct upload, see [Self-hosting](self-hosting.md#direct-upload-from-the-browser)).
+  A presigned `PUT` URL works for 5 minutes, for one key, one content type and one exact length.
+  The key is `uploads/` plus 128 random bits, so nobody can guess it.
+  A submit claims only keys of that form.
+  The server reads the object, checks it as it checks any image, and strips the metadata.
+  It then deletes the staging object.
+  Objects that nobody claims expire by the lifecycle rule of the bucket (1 day).
 - Everything a tester sends is data.
   Stored text loses control characters (one-line fields lose line breaks too).
   It also loses invisible characters: tag characters, zero-width characters, bidirectional controls and filler characters.
