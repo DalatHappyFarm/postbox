@@ -1610,7 +1610,7 @@ function linesCtl(obj, key, ph = "") {
 }
 function countCtl(obj, key, nullable = false, ph = "") {
   const c = el("input");
-  c.type = "text"; c.inputMode = "numeric"; c.autocomplete = "off"; c.placeholder = ph; c.value = obj[key] ?? "";
+  c.type = "text"; c.inputMode = "numeric"; c.autocomplete = "off"; c.className = "count-in"; c.placeholder = ph; c.value = obj[key] ?? "";
   c.addEventListener("input", () => { obj[key] = countValue(c.value, nullable); });
   return c;
 }
@@ -1660,7 +1660,8 @@ function secretCtl(label, obj, key, was, path, hint = "") {
   const act = (name, text, click, cls = "") => { const b = btn(text, { cls, click }); b.dataset.a = name; return b; };
   const paint = (focus) => {
     const s = secretState(obj[key], was, replacing);
-    row.replaceChildren(el("span", `pill ${{ ok: "ready", wait: "doing", none: "done" }[s.tone]}`, s.text));
+    // The box for a new value says itself that nothing is set; a pill above it would push it out of line with its neighbours.
+    row.replaceChildren(...(s.mode === "set" || s.mode === "cleared" ? [el("span", `pill ${{ ok: "ready", wait: "doing", none: "done" }[s.tone]}`, s.text)] : []));
     if (s.mode === "set") row.append(act("replace", "Replace", () => { replacing = true; paint("input"); }), act("clear", "Clear", () => { obj[key] = { set: false }; paint("keep"); paintSvBar(); }, "ghost"));
     else if (s.mode === "cleared") row.append(act("keep", "Keep", () => { obj[key] = { set: true }; paint("replace"); paintSvBar(); }));
     else {

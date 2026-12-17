@@ -487,6 +487,7 @@ body.settings .shell,body.settings #tbar,body.settings #triage-btn,body.settings
 .chd{display:grid;gap:2px}
 .card .fld{margin:0}
 .card .fld input:not([type=checkbox]),.card .fld select{width:100%}
+.card .fld input.count-in{width:128px}
 .fld .tip,.fld .error{font-weight:400}
 .fld [aria-invalid=true]{border-color:var(--dnbd)}
 .sgrid{display:grid;gap:12px 16px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
