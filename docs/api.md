@@ -18,11 +18,17 @@ The dashboard words for them are in the [glossary](glossary.md).
   The header of each image must show at least 1 pixel and at most 40 million (8000 x 5000); otherwise 415.
   An IPv6 caller counts by its /64 in the rate limit, and an IPv4-mapped IPv6 address counts as the IPv4 address.
   A mailbox with `MAX_NEW_LETTERS` unread letters (default 1000) answers 429 `mailbox full`, until letters leave the status new.
+  The allowed origins and the rate limits come from the mailbox settings. A rate limit of the mailbox never goes above the instance limit.
   Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
   Then counts and sizes, magic bytes and pixel count, stripping, and parallel R2 writes.
   Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
   It deletes the images of letters older than 90 days, and letters closed more than 180 days ago.
   Returns `{id}`.
+- `GET /api/config` (CORS open on every answer): the parts of the mailbox settings that the widget reads. Header `X-Project-Key`.
+  The answer has `form`, `privacy` (`maskSelectors` and `notice`), `diagnostics`, `widget` and `access` (`allowAnonymous`).
+  It never has `notify`, the allowed origins or the rate limits.
+  It checks the key and the origin as submit does (401, 403), and the request does not count for the rate limit.
+  The answer carries `cache-control: no-store`. See [Settings](settings.md).
 - `POST /api/pair/claim`: trades a one-time `{code}` for `{token}` once.
   See `POST /api/pair` below.
 
@@ -124,6 +130,36 @@ Migration `0003_triage.sql` adds them; `pnpm db:migrate` applies it.
 - `GET /api/projects` (with `counts` by status and `allowed_origins` per project).
 - `POST /api/projects` (`slug`, `name`).
 - `PATCH /api/projects/:slug` (`{allowed_origins: [...]}`, the whole list, at most 20; `[]` allows any origin).
+  It writes `settings.access.allowedOrigins` too.
+
+### Mailbox settings
+
+One JSON document per mailbox. Every setting, default and limit is in [Settings](settings.md).
+Both routes need the admin token. The agent token gets 403.
+
+- `GET /api/projects/:slug/settings`: the document, with the defaults filled in. 404 for an unknown mailbox.
+  Every secret shows as `{"set": true}` or `{"set": false}`. The answer never has a secret value or its ciphertext.
+- `PUT /api/projects/:slug/settings`: replaces the whole document, and answers with it as `GET` shows it.
+  A section or a field that you leave out takes its default.
+  A secret field takes a new text, `{"set": true}` (keep the stored value of the channel with the same `id`) or `null` (clear it).
+  Bodies over 512 KB answer 413.
+  An error answers 400 `{"error": "path: reason"}` and stores nothing, for example `{"error": "privacy.imageRetentionDays: must be a whole number from 1 to 365"}`.
+  A new secret needs the instance key `SETTINGS_KEY`, or the answer is `400 {"error": "SETTINGS_KEY is not set"}`.
+
+```json
+{
+  "version": 1,
+  "form": { "fields": [{ "key": "email", "label": null, "type": "email", "mode": "required", "source": "auto-or-ask" }, "..."] },
+  "access": { "allowedOrigins": ["https://shop.example.com"], "allowAnonymous": true, "rateLimits": { "perDeviceHour": null, "perIpHour": null, "perMailboxHour": 100 } },
+  "privacy": { "maskSelectors": [".price"], "imageRetentionDays": 90, "closedLetterRetentionDays": 180, "notice": null },
+  "diagnostics": { "console": { "enabled": true, "max": 20 }, "network": { "enabled": true, "max": 20 } },
+  "notify": { "quietMinutes": 10, "channels": [{ "id": "ops", "type": "slack", "enabled": true, "webhookUrl": { "set": true } }] },
+  "widget": { "launcher": { "position": null, "label": null, "background": null, "text": null, "hidden": false }, "strings": {} }
+}
+```
+
+The migration `0018_settings.sql` (D1: `0006_settings.sql`) adds the `settings` column and moves `allowed_origins` into it.
+The old column stays, and the server writes both.
 
 ### Sign in and Telegram
 

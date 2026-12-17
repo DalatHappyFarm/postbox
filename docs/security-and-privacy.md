@@ -22,6 +22,9 @@ How Postbox protects your data and your testers' data, what it stores, and how l
     It cannot move a new letter to Ready, set Won't fix or Duplicate, change the owner's decision, delete letters, change allowed origins or make pair codes.
     An agent that a tester's text misleads can then change less.
     The agent can still read every letter.
+- The secrets in the mailbox settings (channel tokens, webhook URLs) are write-only.
+  The API says whether a secret is set and never returns it.
+  The database holds it sealed with AES-GCM and the instance key `SETTINGS_KEY`, see [Settings](settings.md#secrets).
 - "Sign in on your phone" (the phone button in the dashboard header) shows a QR code with a one-time code, not a token.
   The code works once, for 5 minutes, and the server keeps only its hash.
   The phone trades it for a device token of its own and removes the code from the address bar.
@@ -49,6 +52,7 @@ Browsers then refuse to send that key from any other website.
 
 Scripts and native apps can still send with the key, because they choose their own `Origin` or none.
 The rate limits stay the protection against them.
+A mailbox can lower the rate limits in its [settings](settings.md#access), but never raise them above the instance limits.
 
 ## Report a problem
 

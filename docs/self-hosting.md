@@ -45,6 +45,9 @@ npx wrangler r2 bucket create postbox-shots-staging
 # 2. Admin token (generate it with: openssl rand -hex 32)
 npx wrangler pages secret put ADMIN_TOKEN --project-name postbox
 
+# 2b. Optional key for the secrets in mailbox settings (generate it with: openssl rand -base64 32)
+npx wrangler pages secret put SETTINGS_KEY --project-name postbox
+
 # 3. Optional safety net: R2 deletes every object after 90 days. Postbox already deletes images after 90 days (see "Image retention").
 # Run it for the staging bucket too.
 npx wrangler r2 bucket lifecycle add postbox-shots expire-images --expire-days 90
@@ -113,6 +116,7 @@ Run that environment's migrations first.
 | `ADMIN_TOKEN` | Pages secret | Bearer token for the dashboard and the CLI |
 | `AGENT_TOKEN` | Pages secret, optional | Bearer token for a coding agent. It can only read, claim and report on letters, see [Agent token](#agent-token). It must differ from `ADMIN_TOKEN` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | Telegram message when testers send letters, see [Telegram](telegram.md) |
+| `SETTINGS_KEY` | Pages secret, optional | Seals the secrets in the mailbox settings (channel tokens, webhook URLs), see [Settings](settings.md#secrets). Make it with `openssl rand -base64 32`. Without it, a mailbox cannot store a new secret. Keep a copy: after a new key, the old secrets do not open |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |
 
