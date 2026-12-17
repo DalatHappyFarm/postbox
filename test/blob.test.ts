@@ -146,9 +146,15 @@ describe("s3Store", () => {
   it("delete: one call per key, at most 8 at once, a missing key is fine", async () => {
     let active = 0;
     let most = 0;
+    let started = 0;
+    let held: (() => void)[] = [];
+    // A call waits until 8 are in flight (or every key has started), so the peak does not depend on timers.
     const { f, calls } = fakeFetch(async (c) => {
       most = Math.max(most, ++active);
-      await new Promise((r) => setTimeout(r, 1));
+      started++;
+      const go = new Promise<void>((r) => held.push(r));
+      if (active === 8 || started === 30) { held.forEach((r) => r()); held = []; }
+      await go;
       active--;
       return new Response(null, { status: c.url.endsWith("/k3") ? 404 : 204 });
     });
