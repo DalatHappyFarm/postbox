@@ -221,14 +221,14 @@ describe("dashboard helpers", () => {
   });
   it("lists the reporter fields in a fixed order, built-in keys first, then custom keys A to Z", () => {
     // The database may hand the keys back in any order (Postgres sorts them by length).
-    const fields = { plan: "pro", zone: "eu", email: "ana@example.com", name: "Ana", userId: "42", screen: "/cart", appVersion: "3.1", notes: "line one\nline two", environment: "staging", role: "" };
+    const fields = { plan: "pro", zone: "eu", email: "tester@example.com", name: "Tester", userId: "42", screen: "/cart", appVersion: "3.1", notes: "line one\nline two", environment: "staging", role: "" };
     expect(reporterRows({ fields })).toEqual([
-      { key: "name", k: "Name", v: "Ana" }, { key: "email", k: "Email", v: "ana@example.com" }, { key: "userId", k: "User ID", v: "42" }, { key: "environment", k: "Environment", v: "staging" },
+      { key: "name", k: "Name", v: "Tester" }, { key: "email", k: "Email", v: "tester@example.com" }, { key: "userId", k: "User ID", v: "42" }, { key: "environment", k: "Environment", v: "staging" },
       { key: "notes", k: "notes", v: "line one\nline two" }, { key: "plan", k: "plan", v: "pro" }, { key: "zone", k: "zone", v: "eu" },
     ]);
     for (const none of [undefined, null, {}, { screen: "/cart" }, "x"]) expect(reporterRows({ fields: none })).toEqual([]);
     const web = brief({ ...item, attachment_count: 0, fields, marks: [{ type: "element", selector: "main" }] });
-    expect(web).toContain(["## Reporter", "", "```", "- name: Ana", "- email: ana@example.com", "- userId: 42", "- environment: staging", "- notes: line one line two", "- plan: pro", "- zone: eu", "```"].join("\n"));
+    expect(web).toContain(["## Reporter", "", "```", "- name: Tester", "- email: tester@example.com", "- userId: 42", "- environment: staging", "- notes: line one line two", "- plan: pro", "- zone: eu", "```"].join("\n"));
     expect(web.indexOf("## Text")).toBeLessThan(web.indexOf("## Reporter"));
     expect(web.indexOf("## Reporter")).toBeLessThan(web.indexOf("## Marked on the page"));
     expect(brief({ ...item, attachment_count: 0, fields: {} })).not.toContain("## Reporter");

@@ -651,13 +651,13 @@ group("widget form", () => {
   });
 
   it("reads identify(): id becomes userId, text and numbers only, empty values dropped", () => {
-    expect(cleanIdentity({ id: 42, name: "  Ana ", email: "ana@example.com", phone: "", organization: null, role: { admin: true }, extra: "x", plan: "pro" })).toEqual({ userId: "42", name: "Ana", email: "ana@example.com" });
+    expect(cleanIdentity({ id: 42, name: "  Tester ", email: "tester@example.com", phone: "", organization: null, role: { admin: true }, extra: "x", plan: "pro" })).toEqual({ userId: "42", name: "Tester", email: "tester@example.com" });
     expect(cleanIdentity({ id: NaN, name: Infinity })).toEqual({});
-    for (const bad of [undefined, null, "Ana", 5, true]) expect(cleanIdentity(bad), String(bad)).toEqual({});
+    for (const bad of [undefined, null, "Tester", 5, true]) expect(cleanIdentity(bad), String(bad)).toEqual({});
   });
 
   it("reads setContext(): environment, appVersion, screen and custom keys; who the reporter is is left to identify()", () => {
-    expect(cleanContext({ environment: "staging", appVersion: 12, screen: " Checkout ", plan: "pro", userId: "u", name: "Ana", email: "a@example.com", phone: "1", organization: "o", role: "r", "bad key": "x", Upper: "x", "1x": "x", obj: { a: 1 } }))
+    expect(cleanContext({ environment: "staging", appVersion: 12, screen: " Checkout ", plan: "pro", userId: "u", name: "Tester", email: "a@example.com", phone: "1", organization: "o", role: "r", "bad key": "x", Upper: "x", "1x": "x", obj: { a: 1 } }))
       .toEqual({ environment: "staging", appVersion: "12", screen: "Checkout", plan: "pro", obj: "" });
     expect(cleanContext(["a"])).toEqual({});
     expect(cleanContext(null)).toEqual({});
@@ -676,17 +676,17 @@ group("widget form", () => {
   });
 
   it("cleans a value as the server does: one line, or the lines of a textarea", () => {
-    expect([fieldText(f("a"), "  Ana\n## x\u0000 "), fieldText(f("a"), 12), fieldText(f("a"), null), fieldText(f("a"), {}), fieldText(f("a", { type: "textarea" }), " one\r\ntwo\u0000\n ")]).toEqual(["Ana ## x", "12", "", "", "one\ntwo"]);
+    expect([fieldText(f("a"), "  Tester\n## x\u0000 "), fieldText(f("a"), 12), fieldText(f("a"), null), fieldText(f("a"), {}), fieldText(f("a", { type: "textarea" }), " one\r\ntwo\u0000\n ")]).toEqual(["Tester ## x", "12", "", "", "one\ntwo"]);
   });
 
   it("plans the fields: hidden ones out, auto ones read-only with the page's value, the others asked and filled from it first", () => {
     const form = [f("name", { mode: "hidden" }), f("email", { type: "email", mode: "required", source: "auto-or-ask" }), f("userId", { source: "auto" }), f("phone", { type: "phone", source: "ask" }), f("plan", { type: "select", choices: ["free", "pro"], source: "auto-or-ask" })];
-    const host = { name: "Ana", email: "ana@example.com", userId: "u1", phone: "0901 234 567", plan: "pro" };
-    expect(planFields(form, host).map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", true, "ana@example.com"], ["userId", true, "u1"], ["phone", false, "0901 234 567"], ["plan", true, "pro"]]);
+    const host = { name: "Tester", email: "tester@example.com", userId: "u1", phone: "0901 234 567", plan: "pro" };
+    expect(planFields(form, host).map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", true, "tester@example.com"], ["userId", true, "u1"], ["phone", false, "0901 234 567"], ["plan", true, "pro"]]);
     // No page value: auto-or-ask is asked, auto is empty (not shown, not sent).
     expect(planFields(form, {}).map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", false, ""], ["userId", true, ""], ["phone", false, ""], ["plan", false, ""]]);
     // What the reporter typed wins over the page's value in an asked field, also when it is empty; never in an auto field.
-    expect(planFields(form, host, { phone: "", email: "x@example.com", userId: "u2" }).map((p: any) => [p.key, p.value])).toEqual([["email", "ana@example.com"], ["userId", "u1"], ["phone", ""], ["plan", "pro"]]);
+    expect(planFields(form, host, { phone: "", email: "x@example.com", userId: "u2" }).map((p: any) => [p.key, p.value])).toEqual([["email", "tester@example.com"], ["userId", "u1"], ["phone", ""], ["plan", "pro"]]);
     expect(planFields(form, {}, { email: "me@example.com" }).map((p: any) => p.value)).toEqual(["me@example.com", "", "", ""]);
     expect(planFields([], host)).toEqual([]);
     expect(planFields(form, { constructor: "x", toString: "y" })[0].value).toBe("");
@@ -701,7 +701,7 @@ group("widget form", () => {
 
   it("checks a field like the server: required, email, phone, select, lengths", () => {
     const p = (type: string, value: unknown, extra: object = {}) => fieldProblem(f("k", { type, choices: ["a", "b"], ...extra }), value);
-    expect([p("email", "ana@example.com"), p("email", "ana@example"), p("email", `${"a".repeat(64)}@${"b".repeat(185)}.com`), p("email", `${"a".repeat(64)}@${"b".repeat(186)}.com`)]).toEqual(["", "invalid", "", "invalid"]);
+    expect([p("email", "tester@example.com"), p("email", "ana@example"), p("email", `${"a".repeat(64)}@${"b".repeat(185)}.com`), p("email", `${"a".repeat(64)}@${"b".repeat(186)}.com`)]).toEqual(["", "invalid", "", "invalid"]);
     expect([p("phone", "+84 (90) 123-4567"), p("phone", "()"), p("phone", "1".repeat(40)), p("phone", "1".repeat(41)), p("phone", "12a")]).toEqual(["", "invalid", "", "invalid", "invalid"]);
     expect([p("select", "a"), p("select", "c"), p("text", "x".repeat(200)), p("text", "x".repeat(201)), p("textarea", "x".repeat(2000)), p("textarea", "x".repeat(2001))]).toEqual(["", "invalid", "", "invalid", "", "invalid"]);
     expect([p("text", ""), p("text", "   "), p("text", null), p("text", "", { mode: "required" }), p("text", "  ", { mode: "required" }), p("email", "bad", { mode: "required" })]).toEqual(["", "", "", "required", "required", "invalid"]);
@@ -709,10 +709,10 @@ group("widget form", () => {
 
   it("agrees with the server on every value, so the panel never lets through what the server refuses, or the reverse", () => {
     const cases: [string, string[]][] = [
-      ["email", ["ana@example.com", "a@b.c", "ana@", "@b.c", "a b@c.d", "a@@c.d", "a@b", "x".repeat(255), `${"a".repeat(64)}@${"b".repeat(185)}.com`, `${"a".repeat(64)}@${"b".repeat(186)}.com`, "\u00e9a@example.com", " ana@example.com "]],
+      ["email", ["tester@example.com", "a@b.c", "ana@", "@b.c", "a b@c.d", "a@@c.d", "a@b", "x".repeat(255), `${"a".repeat(64)}@${"b".repeat(185)}.com`, `${"a".repeat(64)}@${"b".repeat(186)}.com`, "\u00e9a@example.com", " tester@example.com "]],
       ["phone", ["0901234567", "+84 (90) 123-4567", "()", "+", " ", "1".repeat(40), "1".repeat(41), "12.5", "tel: 123", "1\n2"]],
       ["select", ["a", "b", "c", "A", "a,b", " a "]],
-      ["text", ["Ana", "x".repeat(200), "x".repeat(201), "Ana\nNguyen", " "]],
+      ["text", ["Tester", "x".repeat(200), "x".repeat(201), "Test\nUser", " "]],
       ["textarea", ["x".repeat(2000), "x".repeat(2001), "a\nb", "\n"]],
     ];
     for (const [type, values] of cases) for (const mode of ["optional", "required"]) for (const v of values) {
@@ -725,14 +725,14 @@ group("widget form", () => {
   it("lists what blocks a send: a required field that is empty or invalid, and a required auto field that the page did not give", () => {
     const form = [f("email", { type: "email", mode: "required", source: "ask" }), f("userId", { mode: "required", source: "auto" }), f("name", { source: "ask" }), f("phone", { type: "phone", source: "ask" })];
     expect(fieldProblems(planFields(form, {}, { phone: "abc" }))).toEqual([{ key: "email", problem: "required" }, { key: "userId", problem: "host" }, { key: "phone", problem: "invalid" }]);
-    expect(fieldProblems(planFields(form, { userId: "u1" }, { email: "ana@example.com" }))).toEqual([]);
+    expect(fieldProblems(planFields(form, { userId: "u1" }, { email: "tester@example.com" }))).toEqual([]);
   });
 
   it("sends only the fields that have a value, by key, in the order of the form; nothing for a hidden field", () => {
     const form = [f("phone", { type: "phone" }), f("name", { mode: "hidden" }), f("email", { type: "email", source: "auto-or-ask" }), f("userId", { source: "auto" }), f("plan", { type: "select", choices: ["free"] })];
-    const plan = planFields(form, { name: "Ana", email: "ana@example.com", userId: 7 }, { phone: "  0901 234 567 " });
+    const plan = planFields(form, { name: "Tester", email: "tester@example.com", userId: 7 }, { phone: "  0901 234 567 " });
     const sent = fieldsToSend(plan);
-    expect(sent).toEqual({ phone: "0901 234 567", email: "ana@example.com", userId: "7" });
+    expect(sent).toEqual({ phone: "0901 234 567", email: "tester@example.com", userId: "7" });
     expect(Object.keys(sent)).toEqual(["phone", "email", "userId"]);
     expect(fieldsToSend([])).toEqual({});
     expect(buildMeta({ kind: "bug", text: "t", fields: sent }).fields).toEqual(sent);
@@ -748,7 +748,7 @@ group("widget form", () => {
   });
 
   it("asks for an identity only when the mailbox refuses anonymous letters, and only a userId, email or name counts", () => {
-    expect([needsIdentity(true, {}), needsIdentity(false, {}), needsIdentity(false, { role: "admin" }), needsIdentity(false, { userId: "1" }), needsIdentity(false, { email: "a@example.com" }), needsIdentity(false, { name: "Ana" })])
+    expect([needsIdentity(true, {}), needsIdentity(false, {}), needsIdentity(false, { role: "admin" }), needsIdentity(false, { userId: "1" }), needsIdentity(false, { email: "a@example.com" }), needsIdentity(false, { name: "Tester" })])
       .toEqual([false, true, true, false, false, false]);
   });
 
@@ -799,7 +799,7 @@ group("widget loader", () => {
 
   it("with data-key, loads the panel at once and hands it the calls made before, in order, with their arguments", async () => {
     const w = await run({ key: "pbk_test" });
-    w.win.Postbox.identify({ id: 7, email: "ana@example.com" });
+    w.win.Postbox.identify({ id: 7, email: "tester@example.com" });
     w.win.Postbox.setContext({ environment: "staging" });
     w.win.Postbox.setScreen("Cart");
     w.win.Postbox.open("idea");
@@ -810,7 +810,7 @@ group("widget loader", () => {
     const [script, queue, init] = w.started[0];
     expect(script).toBe(w.me);
     expect(init).toEqual({});
-    expect(queue).toEqual([["identify", [{ id: 7, email: "ana@example.com" }]], ["setContext", [{ environment: "staging" }]], ["setScreen", ["Cart"]], ["open", ["idea"]], ["reset", []]]);
+    expect(queue).toEqual([["identify", [{ id: 7, email: "tester@example.com" }]], ["setContext", [{ environment: "staging" }]], ["setScreen", ["Cart"]], ["open", ["idea"]], ["reset", []]]);
     expect(w.warned).toEqual([]);
   });
 

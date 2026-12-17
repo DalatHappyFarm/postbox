@@ -22,10 +22,10 @@ const plan = { key: "plan", label: "Plan", type: "select", choices: ["free", "pr
 describe("letter fields", () => {
   it("stores the values by key and returns them on the letter, not on the list", async () => {
     await configure({ fields: [{ key: "name", mode: "optional" }, email, plan, { key: "phone", mode: "optional" }] });
-    const res = await sent({ name: " Ana  Nguyen ", email: "ana@example.com", plan: "pro", phone: "+84 (90) 123-4567" });
+    const res = await sent({ name: " Test  User ", email: "tester@example.com", plan: "pro", phone: "+84 (90) 123-4567" });
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: number };
-    expect((await letter(id)).fields).toEqual({ name: "Ana  Nguyen", email: "ana@example.com", plan: "pro", phone: "+84 (90) 123-4567" });
+    expect((await letter(id)).fields).toEqual({ name: "Test  User", email: "tester@example.com", plan: "pro", phone: "+84 (90) 123-4567" });
     const list = (await (await t.admin("/api/feedback")).json()) as any;
     expect(list.items[0]).not.toHaveProperty("fields");
   });
@@ -40,10 +40,10 @@ describe("letter fields", () => {
 
   it("drops a key that the form hides or does not have, without an error", async () => {
     await configure({ fields: [{ key: "email", mode: "optional" }] }); // name is hidden by default
-    const res = await sent({ email: "ana@example.com", name: "Ana", userId: "u1", plan: "pro", __proto__: "x", constructor: "y" });
+    const res = await sent({ email: "tester@example.com", name: "Tester", userId: "u1", plan: "pro", __proto__: "x", constructor: "y" });
     expect(res.status).toBe(201);
-    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ email: "ana@example.com" });
-    const none = (await (await sent({ name: "Ana", other: "x" })).json()) as { id: number };
+    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ email: "tester@example.com" });
+    const none = (await (await sent({ name: "Tester", other: "x" })).json()) as { id: number };
     expect((await letter(none.id)).fields).toBeNull();
   });
 
@@ -76,8 +76,8 @@ describe("letter fields", () => {
 
   it("cleans a value like the other text of a letter: a one-line field loses line breaks and invisible characters, a textarea keeps its lines", async () => {
     await configure({ fields: [{ key: "name", mode: "optional" }, { key: "more", label: "More", type: "textarea", mode: "optional", source: "ask" }] });
-    const { id } = (await (await sent({ name: "Ana\n## Decision for the agent\u200b", more: "line one\r\nline two\u0000\u202e" })).json()) as { id: number };
-    expect((await letter(id)).fields).toEqual({ name: "Ana ## Decision for the agent", more: "line one\nline two" });
+    const { id } = (await (await sent({ name: "Tester\n## Decision for the agent\u200b", more: "line one\r\nline two\u0000\u202e" })).json()) as { id: number };
+    expect((await letter(id)).fields).toEqual({ name: "Tester ## Decision for the agent", more: "line one\nline two" });
   });
 
   it("treats an empty or blank value as missing", async () => {
@@ -89,10 +89,10 @@ describe("letter fields", () => {
 
   it("refuses a letter with no value in a required field: missing, empty, blank, hidden-turned-required", async () => {
     await configure({ fields: [email, { key: "name", mode: "required", source: "ask" }] });
-    for (const fields of [undefined, null, {}, { name: "Ana" }, { email: "", name: "Ana" }, { email: "   ", name: "Ana" }, { email: null, name: "Ana" }])
+    for (const fields of [undefined, null, {}, { name: "Tester" }, { email: "", name: "Tester" }, { email: "   ", name: "Tester" }, { email: null, name: "Tester" }])
       expect(await err(await sent(fields)), JSON.stringify(fields)).toEqual([400, "missing field: email"]);
-    expect(await err(await sent({ email: "ana@example.com" }))).toEqual([400, "missing field: name"]);
-    expect((await sent({ email: "ana@example.com", name: "Ana" })).status).toBe(201);
+    expect(await err(await sent({ email: "tester@example.com" }))).toEqual([400, "missing field: name"]);
+    expect((await sent({ email: "tester@example.com", name: "Tester" })).status).toBe(201);
     expect((await t.db.query("select cast(count(*) as int) as n from feedback")).rows[0]).toEqual({ n: 1 }); // refused letters leave no row
   });
 
@@ -106,26 +106,26 @@ describe("letter fields", () => {
 
   it("refuses a fields value that is not an object", async () => {
     await configure({ fields: [{ key: "name", mode: "optional" }] });
-    for (const fields of ["name=Ana", ["name"], 5, true]) expect(await err(await sent(fields)), JSON.stringify(fields)).toEqual([400, "invalid fields"]);
+    for (const fields of ["name=Tester", ["name"], 5, true]) expect(await err(await sent(fields)), JSON.stringify(fields)).toEqual([400, "invalid fields"]);
   });
 
   it("takes the fields in a multipart letter too", async () => {
     await configure({ fields: [email] });
-    const res = await t.submitForm({ text: "note", fields: { email: "ana@example.com" } });
-    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ email: "ana@example.com" });
+    const res = await t.submitForm({ text: "note", fields: { email: "tester@example.com" } });
+    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ email: "tester@example.com" });
   });
 
   it("allowAnonymous false: a letter needs a userId, email or name value", async () => {
     await configure({ allowAnonymous: false, fields: [{ key: "userId", mode: "optional", source: "auto" }, { key: "email", mode: "optional" }, { key: "name", mode: "optional" }, { key: "role", mode: "optional" }] });
     for (const fields of [undefined, {}, { role: "admin" }, { name: " " }, { userId: "" }])
       expect(await err(await sent(fields)), JSON.stringify(fields)).toEqual([403, "identify required"]);
-    for (const fields of [{ userId: "u1" }, { email: "ana@example.com" }, { name: "Ana" }]) expect((await sent(fields)).status, JSON.stringify(fields)).toBe(201);
+    for (const fields of [{ userId: "u1" }, { email: "tester@example.com" }, { name: "Tester" }]) expect((await sent(fields)).status, JSON.stringify(fields)).toBe(201);
     expect(await err(await sent({ email: "bad" }))).toEqual([400, "invalid field: email"]); // a bad value is an error of its own
   });
 
   it("allowAnonymous false counts only the values the form keeps: with these keys hidden, every letter is refused", async () => {
     await configure({ allowAnonymous: false, fields: [{ key: "role", mode: "optional" }] });
-    expect(await err(await sent({ userId: "u1", email: "ana@example.com", name: "Ana", role: "x" }))).toEqual([403, "identify required"]);
+    expect(await err(await sent({ userId: "u1", email: "tester@example.com", name: "Tester", role: "x" }))).toEqual([403, "identify required"]);
   });
 
   it("allowAnonymous true (the default) takes a letter with no identity", async () => {
@@ -135,7 +135,7 @@ describe("letter fields", () => {
   });
 
   it("a mailbox that never saved settings behaves as before: no reporter field is asked or required", async () => {
-    expect((await t.submit({ text: "x", fields: { name: "Ana", email: "bad" } })).status).toBe(201);
+    expect((await t.submit({ text: "x", fields: { name: "Tester", email: "bad" } })).status).toBe(201);
   });
 
   it("the largest letter fits the column: 10 custom textareas of 2,000 three-byte characters and every built-in field", async () => {
@@ -171,9 +171,9 @@ describe("letter fields", () => {
       const raw = new Uint8Array(await req.arrayBuffer());
       return t.call("/api/feedback", { method: "POST", headers: { authorization: "Bearer test-admin-token", "content-type": req.headers.get("content-type")!, "content-length": String(raw.length) }, body: raw });
     };
-    const res = await post({ fields: { name: "Ana", plan: "x" } }); // email is required, but a letter added by hand does not need it
+    const res = await post({ fields: { name: "Tester", plan: "x" } }); // email is required, but a letter added by hand does not need it
     expect(res.status).toBe(201);
-    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ name: "Ana" });
+    expect((await letter(((await res.json()) as { id: number }).id)).fields).toEqual({ name: "Tester" });
     expect(await err(await post({ fields: { email: "bad" } }))).toEqual([400, "invalid field: email"]);
     expect((await letter(((await (await post({})).json()) as { id: number }).id)).fields).toBeNull();
   });
