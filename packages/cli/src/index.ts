@@ -113,6 +113,8 @@ export type Item = {
   attachment_count?: number; attachments?: Attachment[]; duplicates?: { id: number; text: string }[];
   /** Web widget: the page's recent errors and failed requests, the parts of the page the tester marked and their last steps before sending (detail only). */
   logs?: Log[] | null; marks?: Mark[] | null; trail?: Step[] | null;
+  /** Reporter fields by key, as the mailbox form asks for them (detail only). */
+  fields?: Record<string, string> | null;
 };
 export type Log = { kind: string; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number; duration_ms?: number; request_id?: string };
 export type Step = { kind: "load" | "navigate" | "click" | "change"; name?: string; text?: string; url?: string; seconds_before: number };
@@ -181,6 +183,14 @@ function decision(i: Omit<Item, "duplicates">, top: boolean): string[] {
   return parts.length ? ["", "## Decision for the agent", "", parts.join("\n\n")] : [];
 }
 
+const REPORTER_KEYS = ["name", "email", "phone", "organization", "role", "userId", "environment"];
+/** The reporter fields as key and value: built-in keys first in a fixed order, then custom keys A to Z. `screen` and `appVersion` have rows of their own. Same order as public/lib.js. */
+function reporter(f: Item["fields"]): [string, string][] {
+  const has = (k: string) => typeof f?.[k] === "string" && f[k] !== "";
+  const own = new Set([...REPORTER_KEYS, "screen", "appVersion"]);
+  return [...REPORTER_KEYS.filter(has), ...Object.keys(f ?? {}).filter((k) => !own.has(k) && has(k)).sort()].map((k) => [k, f![k]]);
+}
+
 function one(i: Omit<Item, "duplicates">, ph: Photos, heading: string, intro: string[] = [], top = false): string[] {
   let k = 0; // positions run 0..n-1, so image n is either missing or the next downloaded path
   const images = Array.from({ length: ph.photos.length + ph.missing_photos.length }, (_, n) =>
@@ -194,6 +204,7 @@ function one(i: Omit<Item, "duplicates">, ph: Photos, heading: string, intro: st
     ...images,
     ...decision(i, top),
     "", "## Text", "", ...fenced(i.text),
+    ...(reporter(i.fields).length ? ["", "## Reporter", "", ...fenced(reporter(i.fields).map(([k, v]) => `- ${k}: ${line(v)}`).join("\n"))] : []),
     ...(i.marks?.length ? ["", `## Marked on the page (${i.marks.length})`, "", "Numbered like the red frames on the screenshot; boxes are in viewport pixels.", "", ...fenced(i.marks.map(markLine).join("\n"))] : []),
     ...(i.trail?.length ? ["", `## Steps before sending (${i.trail.length})`, "", ...fenced(i.trail.map((s) => `- ${stepLine(s)}`).join("\n"))] : []),
     ...(i.agent_note ? ["", "## Agent's note", "", ...fenced(i.agent_note)] : []),

@@ -1,7 +1,7 @@
 import { describe as describeUa } from "./widget/lib.js";
 import { cleanToken, STATUS_LABEL, KINDS, KIND_LABEL, PLATFORMS, PRIORITIES, priorityLabel, SORTS, TOKEN_KEY, migrateToken, firstLine, shortcutAction,
   decodeHash, encodeHash, stateQuery, listQuery, viewCount, inView, DEFAULT_STATE, nextAfter, stepId, progress, undoStack, undoGroups, groupByScreen, knownLabels,
-  normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, contextRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet,
+  normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, contextRows, reporterRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet,
   COUNTERS, VIEW_WORD, rowTime, fmtTime, fullTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines,
   SETTINGS_TABS, MAX_CUSTOM_FIELDS, MAX_CHANNELS, MAX_STRINGS, BUILT_IN_FIELDS, FIELD_MODES, FIELD_SOURCES, FIELD_TYPES, POSITIONS, CHANNELS, settingsToDraft, draftToDocument, settingsChanged, duplicateString,
   splitLines, joinLines, countValue, isBuiltIn, customCount, moveItem, addCustomField, addChannel, savedChannel, secretState, settingsError, pathChain, errorTab, settingsHash, settingsRoute } from "/lib.js";
@@ -814,6 +814,8 @@ function letterTab(i) {
   if (device) part("device", device.v);
   if (i.created_at) { const t = part("clock", fmtTime(i.created_at, Date.now(), true)); t.title = fullTime(i.created_at); }
   if (cl.children.length) w.append(cl);
+  const who = reporterRows(i);
+  if (who.length) { const dl = el("dl", "rfields"); for (const r of who) dl.append(el("dt", "", r.k), el("dd", "", r.v)); w.append(dl); }
   const sum = agentSummary(i);
   if (sum.length) {
     const b = el("button", "alink"); b.type = "button";
