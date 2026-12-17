@@ -103,6 +103,8 @@ export function contextRows(i, now = Date.now()) {
 }
 
 const REPORTER_KEYS = [["name", "Name"], ["email", "Email"], ["phone", "Phone"], ["organization", "Organization"], ["role", "Role"], ["userId", "User ID"], ["environment", "Environment"]];
+/** A custom field key as a label, the way the built-in ones read: `orderId` and `order_id` become "Order id". */
+const keyLabel = (k) => { const w = k.replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
 /** The reporter fields of a letter as rows. Built-in keys first, in a fixed order, then custom keys A to Z: the database may reorder them. `screen` and `appVersion` have rows of their own. */
 export function reporterRows(i) {
   const f = i.fields;
@@ -111,7 +113,7 @@ export function reporterRows(i) {
   const own = new Set([...REPORTER_KEYS.map(([k]) => k), "screen", "appVersion"]);
   return [
     ...REPORTER_KEYS.filter(([k]) => has(k)).map(([k, label]) => ({ key: k, k: label, v: f[k] })),
-    ...Object.keys(f).filter((k) => !own.has(k) && has(k)).sort().map((k) => ({ key: k, k, v: f[k] })),
+    ...Object.keys(f).filter((k) => !own.has(k) && has(k)).sort().map((k) => ({ key: k, k: keyLabel(k), v: f[k] })),
   ];
 }
 

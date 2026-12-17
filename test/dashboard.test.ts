@@ -224,9 +224,10 @@ describe("dashboard helpers", () => {
     const fields = { plan: "pro", zone: "eu", email: "tester@example.com", name: "Tester", userId: "42", screen: "/cart", appVersion: "3.1", notes: "line one\nline two", environment: "staging", role: "" };
     expect(reporterRows({ fields })).toEqual([
       { key: "name", k: "Name", v: "Tester" }, { key: "email", k: "Email", v: "tester@example.com" }, { key: "userId", k: "User ID", v: "42" }, { key: "environment", k: "Environment", v: "staging" },
-      { key: "notes", k: "notes", v: "line one\nline two" }, { key: "plan", k: "plan", v: "pro" }, { key: "zone", k: "zone", v: "eu" },
+      { key: "notes", k: "Notes", v: "line one\nline two" }, { key: "plan", k: "Plan", v: "pro" }, { key: "zone", k: "Zone", v: "eu" },
     ]);
     for (const none of [undefined, null, {}, { screen: "/cart" }, "x"]) expect(reporterRows({ fields: none })).toEqual([]);
+    expect(reporterRows({ fields: { orderId: "7", shop_name: "Orchard" } }).map((r) => r.k)).toEqual(["Order id", "Shop name"]);
     const web = brief({ ...item, attachment_count: 0, fields, marks: [{ type: "element", selector: "main" }] });
     expect(web).toContain(["## Reporter", "", "```", "- name: Tester", "- email: tester@example.com", "- userId: 42", "- environment: staging", "- notes: line one line two", "- plan: pro", "- zone: eu", "```"].join("\n"));
     expect(web.indexOf("## Text")).toBeLessThan(web.indexOf("## Reporter"));
