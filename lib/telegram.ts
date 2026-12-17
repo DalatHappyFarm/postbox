@@ -31,13 +31,16 @@ export const webhookSecret = async (adminToken: string) => hex(await sha256(`pos
 
 export type LetterView = { id: number; project_name: string; kind: string; text: string; screen: string | null; platform: string | null; marks: number };
 
-/** The text of a letter message. `fresh` is a notification ("new letter"), else a letter shown with /next. */
-export function letterText(l: LetterView, footer: string, dashboard: string, fresh: boolean): string {
+/** "Bug · /checkout · web · 2 marks": what kind of letter, and where it came from. */
+export const whereLine = (l: Pick<LetterView, "kind" | "screen" | "platform" | "marks">) =>
+  [KIND[l.kind] ?? l.kind, l.screen, l.platform, l.marks > 0 ? `${l.marks} mark${l.marks === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
+
+/** The text of a letter message. `fresh` is a notification ("new letter"), else a letter shown with /next. `decide` false: no hint to reply (the bot does not listen). */
+export function letterText(l: LetterView, footer: string, dashboard: string, fresh: boolean, decide = true): string {
   const text = l.text.length > TEXT_MAX ? `${l.text.slice(0, TEXT_MAX - 1)}…` : l.text;
-  const where = [KIND[l.kind] ?? l.kind, l.screen, l.platform, l.marks > 0 ? `${l.marks} mark${l.marks === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ");
   return [
-    `📬 ${l.project_name}: ${fresh ? "new letter" : "letter"} #${l.id}`, where, "", text, "", footer,
-    "Reply to this message with what the agent should do: the letter goes to Ready with your words as the decision.",
+    `📬 ${l.project_name}: ${fresh ? "new letter" : "letter"} #${l.id}`, whereLine(l), "", text, "", footer,
+    ...(decide ? ["Reply to this message with what the agent should do: the letter goes to Ready with your words as the decision."] : []),
     ...(linkButton(dashboard) ? [] : [`${dashboard}/#/?id=${l.id}`]),
   ].join("\n");
 }
@@ -46,18 +49,19 @@ export function letterText(l: LetterView, footer: string, dashboard: string, fre
 const linkButton = (dashboard: string) => dashboard.startsWith("https://");
 const open = (id: number, dashboard: string) => (linkButton(dashboard) ? [[{ text: "Open in Postbox", url: `${dashboard}/#/?id=${id}` }]] : []);
 const NEXT = { text: "Next unread", callback_data: "n" };
-export const letterKeyboard = (id: number, dashboard: string) => ({ inline_keyboard: [...open(id, dashboard), [{ text: "Won't fix", callback_data: `w:${id}` }, NEXT]] });
+export const letterKeyboard = (id: number, dashboard: string, decide = true) => ({ inline_keyboard: [...open(id, dashboard), ...(decide ? [[{ text: "Won't fix", callback_data: `w:${id}` }, NEXT]] : [])] });
 const undoKeyboard = (id: number, prev: string, dashboard: string) => ({ inline_keyboard: [...open(id, dashboard), [{ text: "Undo", callback_data: `u:${id}:${prev}` }, NEXT]] });
 // After a decision: one button says the facts in the letter are right (a second tap takes it back). `prev` is the status Undo goes back to.
 const readyKeyboard = (id: number, prev: string, dashboard: string, facts = false) => ({
   inline_keyboard: [...open(id, dashboard), [{ text: facts ? "Undo: facts are right" : "Ready - facts are right", callback_data: `f:${id}:${facts ? 0 : 1}:${prev}` }], ...undoKeyboard(id, prev, dashboard).inline_keyboard.slice(-1)],
 });
 
-/** Sends a letter message; `footer` is the unread count line. */
-export async function sendLetter(env: TgEnv, l: LetterView, footer: string, dashboard: string, fresh: boolean, fetchFn: typeof fetch) {
+/** Sends a letter message; `footer` is the unread count line. `decide` false: a bot that Postbox does not listen to, so no reply hint and no decision buttons. */
+export async function sendLetter(env: TgEnv, l: LetterView, footer: string, dashboard: string, fresh: boolean, fetchFn: typeof fetch, decide = true) {
+  const keyboard = letterKeyboard(l.id, dashboard, decide);
   await tg(env, "sendMessage", {
-    chat_id: env.TELEGRAM_CHAT_ID, text: letterText(l, footer, dashboard, fresh),
-    reply_markup: letterKeyboard(l.id, dashboard), link_preview_options: { is_disabled: true },
+    chat_id: env.TELEGRAM_CHAT_ID, text: letterText(l, footer, dashboard, fresh, decide),
+    reply_markup: keyboard.inline_keyboard.length ? keyboard : undefined, link_preview_options: { is_disabled: true },
   }, fetchFn);
 }
 
