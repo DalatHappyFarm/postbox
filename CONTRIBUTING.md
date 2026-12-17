@@ -55,6 +55,7 @@ Never commit secrets: `.env*` and `.dev.vars` are git-ignored.
 - `lib/d1-sqlite.ts` - D1 on `node:sqlite`, for the Node entry and the tests.
 - `lib/store.ts` - the `Store` interface: every database operation. `lib/store-pg.ts` implements it for Postgres and `lib/store-d1.ts` for Cloudflare D1.
 - `lib/limits.ts`, `lib/jpeg.ts` - limit parsing and the JPEG metadata stripper, both pure.
+- `lib/uploads.ts` - direct upload: the checks of `POST /api/uploads`, the presigned URLs, and the claim of the staging objects by a submit.
 - `db/migrations/` - Postgres migrations, applied in order by `pnpm db:migrate`.
 - `db/d1/` - D1 migrations, applied in order by `wrangler d1 migrations apply`.
 - `public/` - the dashboard (static, strict CSP).
