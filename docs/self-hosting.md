@@ -1,16 +1,136 @@
 # Self-hosting
 
-How to run your own Postbox: set it up, configure it, deploy it from CI, develop on it and keep it up to date.
+How to run your own Postbox: choose a host, set it up, configure it, deploy it from CI, develop on it and update it.
 
 [Back to the README](../README.md) · [All docs](README.md)
 
 ## What you need
 
 - Node 22.18 or newer and pnpm.
-- A Cloudflare account (Pages Functions and R2).
-- A database: Cloudflare D1, or Postgres (a free Neon project works). See [Choose a database](#choose-a-database).
+- A host: Cloudflare Pages, Vercel, or a machine that runs Node or Docker. See [Choose a host](#choose-a-host).
+- A database: Cloudflare D1, a SQLite file, or Postgres (a free Neon project works). See [Choose a database](#choose-a-database).
+- A place for images: a Cloudflare R2 bucket, or any S3-compatible bucket. See [Choose image storage](#choose-image-storage).
 
-Postbox runs on Cloudflare Pages Functions, a D1 or Postgres database and Cloudflare R2, and fits in the free tiers for a small team.
+The default setup uses Cloudflare Pages Functions, a D1 or Postgres database and Cloudflare R2.
+It fits in the free tiers for a small team.
+The rest of this page uses that setup, unless a section says otherwise.
+
+## Choose a host
+
+Postbox runs on three hosts.
+The API code is the same on all of them.
+Only the entry file, the database and the image storage change.
+
+| | Cloudflare Pages | Vercel | Node or Docker |
+|---|---|---|---|
+| Entry | `functions/api/[[path]].ts` | `api/index.ts` and `vercel.json` | `server/node.ts` |
+| Database | D1 or Postgres | Postgres (Neon) | A SQLite file, or Postgres (Neon) |
+| Image storage | R2 binding, or S3-compatible | S3-compatible (AWS S3) | S3-compatible (MinIO, AWS S3, R2 and others) |
+| Client address | Header `cf-connecting-ip` | Header `x-real-ip` | The socket address |
+| Good for | The simplest setup, free tiers | Teams that already use Vercel | A VPS, a home server or a container host |
+
+**Cloudflare Pages** is the setup in [Setup](#setup) below.
+
+**Vercel** serves the dashboard from `public/` and the API from one function.
+Follow [Postbox on Vercel](hosting-vercel.md).
+
+**Node or Docker** runs the API and the dashboard in one process.
+There is no build step.
+
+```sh
+git clone https://github.com/DalatHappyFarm/postbox.git
+cd postbox
+npm install --omit=dev                 # the one runtime dependency
+export ADMIN_TOKEN=$(openssl rand -hex 32)
+export SQLITE_PATH=./data/postbox.db   # or DATABASE_URL for a Neon database
+node server/node.ts
+```
+
+Node 22.18 or newer runs the `.ts` files as they are.
+Node 22 prints an experimental warning for `node:sqlite`.
+Add `--disable-warning=ExperimentalWarning` to hide it.
+The server prints the address it listens on.
+At start, it applies the migrations of `db/d1/` to the SQLite file, once each.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `PORT` | 8787 | The port to listen on |
+| `HOST` | `0.0.0.0` | The address to listen on |
+| `PUBLIC_URL` | The `Host` header | The address of your Postbox, for example `https://postbox.example.com`. Set it behind a proxy, so links do not depend on a header from the caller |
+| `SQLITE_PATH` | none | The SQLite file. Postbox creates the folder and the file. It wins over `DATABASE_URL` |
+| `DATABASE_URL` | none | A Neon connection string. Postbox reaches Postgres through the Neon serverless driver |
+
+The server serves `public/` with the headers of `public/_headers`.
+It answers `/api/*` with the same code as the other hosts.
+It rejects a request body larger than the limits allow.
+It stops cleanly on `SIGTERM`, so `docker stop` is safe.
+
+The `Dockerfile` in the repository builds a small image of this server.
+The image keeps no data inside, so mount a volume for the SQLite file.
+
+```sh
+docker build -t postbox .
+docker run -p 8787:8787 -v postbox-data:/data \
+  -e SQLITE_PATH=/data/postbox.db -e ADMIN_TOKEN=<ADMIN_TOKEN> \
+  -e PUBLIC_URL=https://postbox.example.com \
+  -e STORAGE=s3 -e S3_ENDPOINT=https://s3.example.com -e S3_BUCKET=postbox-shots \
+  -e S3_ACCESS_KEY_ID=<key> -e S3_SECRET_ACCESS_KEY=<secret> \
+  postbox
+```
+
+The compose file below runs Postbox and a MinIO server for images.
+It is an example: change every password before you use it.
+
+```yaml
+services:
+  postbox:
+    build: .
+    ports: ["8787:8787"]
+    volumes: ["postbox-data:/data"]
+    environment:
+      ADMIN_TOKEN: change-me-to-a-long-random-string
+      SQLITE_PATH: /data/postbox.db
+      PUBLIC_URL: http://localhost:8787
+      STORAGE: s3
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: postbox-shots
+      S3_ACCESS_KEY_ID: postbox
+      S3_SECRET_ACCESS_KEY: change-me-too-use-a-long-secret
+    depends_on:
+      bucket:
+        condition: service_completed_successfully
+  minio:
+    image: minio/minio
+    command: server /export
+    environment:
+      MINIO_ROOT_USER: postbox
+      MINIO_ROOT_PASSWORD: change-me-too-use-a-long-secret
+    volumes: ["minio-data:/export"]
+  bucket:
+    image: minio/mc
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "until mc alias set local http://minio:9000 postbox change-me-too-use-a-long-secret; do sleep 1; done;
+      mc mb --ignore-existing local/postbox-shots"
+volumes:
+  postbox-data:
+  minio-data:
+```
+
+Postbox signs requests to `http://minio:9000` in path style, because `S3_ENDPOINT` is set.
+The tests of this repository do not run this file with Docker, so check it on your machine first.
+
+### Client address
+
+Postbox counts submits per client address for the rate limits.
+Each host has a default place for that address, see the table above.
+Set `CLIENT_IP_HEADER` to read another header, for example behind your own reverse proxy on Node.
+
+- Name only a header that your proxy writes, and that a caller cannot send.
+  A caller can send any other header and so choose their own address.
+- For `x-forwarded-for`, Postbox uses the right-most address, which the nearest proxy added.
+- If the address is missing or invalid, Postbox counts the caller as `unknown`.
+  All such callers share one limit.
 
 ## Choose a database
 
@@ -27,7 +147,63 @@ The API, the dashboard, the CLI and the tests do not change.
 Postbox uses D1 when the binding `DB` exists, and Postgres otherwise.
 To change the database of a running Postbox, you must move the data yourself: there is no migration tool between the two.
 
+On Node or Docker, a SQLite file (`SQLITE_PATH`) takes the place of D1.
+It uses the same schema as D1 (`db/d1/`), and the server applies it at start.
+Vercel has no disk that lasts, so use Postgres (Neon) there.
+
+## Choose image storage
+
+Postbox stores the screenshots and photos of a letter as files.
+It writes, reads and deletes them through one small interface, so the storage is a setting.
+
+| | Cloudflare R2 binding | S3-compatible |
+|---|---|---|
+| Hosts | Cloudflare Pages only | Every host |
+| Setting | `STORAGE=r2` and the binding `SHOTS` | `STORAGE=s3` and the `S3_*` names below |
+| Credentials | None, the binding is the access | Access keys, or an IAM role through web identity |
+| Services | R2 | AWS S3, R2 (S3 API), MinIO, Backblaze B2 and other S3 services |
+
+`STORAGE` takes the value `r2` or `s3`.
+If it is not set, Postbox uses R2 when the binding `SHOTS` exists, and S3 otherwise.
+Any other value turns the storage off.
+A submit that has images, and every route that reads an image, then answers `500 {"error":"misconfigured"}`.
+
+| Name | Meaning |
+|---|---|
+| `S3_BUCKET` | The bucket name. Required for `s3` |
+| `S3_REGION` | The region of the bucket. Default `us-east-1`. Set it for AWS S3 |
+| `S3_ENDPOINT` | The address of an S3-compatible service, for example `https://<account-id>.r2.cloudflarestorage.com` or `http://minio:9000`. Leave it out for AWS S3 |
+| `S3_PATH_STYLE` | `true` or `false`. See below |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Static access keys, for a service with no web identity |
+| `S3_SESSION_TOKEN` | Optional. The session token that goes with temporary keys |
+| `AWS_ROLE_ARN` | The IAM role that Postbox assumes with web identity. See [Postbox on Vercel](hosting-vercel.md) |
+
+The bucket address has two forms.
+Virtual-hosted style puts the bucket in the host name: `https://<bucket>.s3.<region>.amazonaws.com/<key>`.
+Path style puts it in the path: `https://<endpoint>/<bucket>/<key>`.
+With no `S3_ENDPOINT`, Postbox uses virtual-hosted style.
+With an `S3_ENDPOINT`, it uses path style, which MinIO and most other services expect.
+Set `S3_PATH_STYLE` to override this.
+A bucket name with dots needs path style on AWS S3, because the host name would not match its certificate.
+
+If `AWS_ROLE_ARN` is set, Postbox uses only web identity and ignores static keys.
+It trades the OIDC token of the host for short-lived keys at AWS STS, and keeps them until 5 minutes before they expire.
+Only Vercel gives Postbox an OIDC token, so `AWS_ROLE_ARN` works only there.
+On another host, a call that needs the token fails with an error.
+Without `AWS_ROLE_ARN`, you must set `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`.
+
+Keep the bucket private.
+Postbox serves every image through the API, after it checks the token of the caller.
+On AWS S3, switch Block Public Access on for the bucket.
+Postbox needs three rights on the objects of the bucket only: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`.
+The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same 90-day safety net.
+
 ## Setup
+
+This section sets up Cloudflare Pages with R2.
+For Vercel, see [Postbox on Vercel](hosting-vercel.md).
+For Node or Docker, see [Choose a host](#choose-a-host).
+To store images in an S3 service from Cloudflare, see [Choose image storage](#choose-image-storage) and leave out the R2 steps.
 
 The defaults in `wrangler.toml` are the Pages project `postbox`, the R2 bucket `postbox-shots` and the staging bucket `postbox-shots-staging`.
 To use other names, edit `name` and both `bucket_name` lines in `wrangler.toml` before you deploy, and use the same names in the commands below.
@@ -112,15 +288,19 @@ Run that environment's migrations first.
 | Name | Where | Meaning |
 |---|---|---|
 | `DB` | D1 binding in `wrangler.toml` | The D1 database. When it exists, Postbox uses it and ignores `DATABASE_URL` |
-| `DATABASE_URL` | Pages secret | Postgres connection string, when you use Postgres |
+| `DATABASE_URL` | Pages or Vercel secret | Postgres connection string, when you use Postgres |
 | `ADMIN_TOKEN` | Pages secret | Bearer token for the dashboard and the CLI |
 | `AGENT_TOKEN` | Pages secret, optional | Bearer token for a coding agent. It can only read, claim and report on letters, see [Agent token](#agent-token). It must differ from `ADMIN_TOKEN` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Pages secrets, optional | The default Telegram bot: it messages you when testers send letters to a mailbox that has no channels, see [Telegram](telegram.md) and [Notifications](notifications.md) |
 | `SETTINGS_KEY` | Pages secret, optional | Seals the secrets in the mailbox settings (channel tokens, webhook URLs), see [Settings](settings.md#secrets). Make it with `openssl rand -base64 32`. Without it, a mailbox cannot store a new secret. Keep a copy: after a new key, the old secrets do not open |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
+| `STORAGE`, `S3_*`, `AWS_ROLE_ARN` | Secrets or variables, optional | Image storage in an S3-compatible service, see [Choose image storage](#choose-image-storage) |
+| `CLIENT_IP_HEADER` | Variable, optional | The header that holds the client address, see [Client address](#client-address) |
+| `SQLITE_PATH`, `PORT`, `HOST`, `PUBLIC_URL` | Environment, Node only | See [Choose a host](#choose-a-host) |
 | `MAX_ATTACHMENTS` and the other limits | `[vars]` in `wrangler.toml` | See Limits below |
 
 Without `DB` and without `DATABASE_URL`, every API route except `GET /api/limits` answers `500 {"error":"misconfigured"}`.
+Without image storage, a submit that has images and every route that reads an image answer the same error.
 
 ## Agent token
 
@@ -201,7 +381,7 @@ pnpm test
 pnpm typecheck
 ```
 
-The tests run twice, once on in-process PGlite (Postgres) and once on Node's built-in SQLite (D1), with a `Map` for R2.
+The tests run twice, once on in-process PGlite (Postgres) and once on Node's built-in SQLite (D1), with an in-memory image store.
 They need no database.
 
 For a local server, create `.dev.vars` (git-ignored) with:
@@ -215,6 +395,10 @@ Then run `pnpm db:migrate` with `DATABASE_URL` in the environment, and `pnpm dev
 
 With D1, leave `DATABASE_URL` out, apply the schema to the local database with `npx wrangler d1 migrations apply postbox --local`, and run `pnpm dev`.
 The R2 binding `SHOTS` is simulated locally by wrangler.
+
+To run the Node server for development, use `node server/node.ts` with `SQLITE_PATH` set, see [Choose a host](#choose-a-host).
+Without `STORAGE` and `S3_*`, images do not work on that server.
+Point it at a local MinIO, or at a bucket in a test account.
 
 To run the CLI from a clone instead of the npm package:
 
@@ -230,19 +414,19 @@ cd packages/cli && pnpm link --global
 Postbox keeps the promise to testers that it deletes images after 90 days.
 Every submit runs a clean-up, after the checks and before it stores the letter:
 
-- It deletes the images of letters that came in more than 90 days ago from R2, whatever the status of the letter.
+- It deletes the images of letters that came in more than 90 days ago from the image storage, whatever the status of the letter.
   The letter stays, and a brief lists the image as `gone`.
   Postbox records the delete in the column `images_purged_at`, so it does the work once.
 - It deletes closed letters (Done, Won't fix or Duplicate), with their images, 180 days after the last change.
 - It works on at most 200 letters of each kind per submit, so a submit never does a large job.
   A mailbox with old data and no new letters keeps that data until the next submit.
-- The R2 delete runs after the response.
+- The image delete runs after the response (on a host that cannot run work after the response, before it).
   If it fails, Postbox tries again on the next submit.
 
 The clean-up needs the migration `0015_images_purged.sql` (Postgres) or `0003_images_purged.sql` (D1).
 It cleans up old letters over the next submits, 200 at a time.
 
-As an extra safety net, you can add a lifecycle rule to the bucket.
+As an extra safety net, you can add a lifecycle rule to the bucket, on R2 or on your S3 service.
 It also deletes images that Postbox lost track of, for example after a failed delete of a closed letter.
 See the optional command in [Setup](#setup).
 Mention this retention in your privacy policy, see [Security and privacy](security-and-privacy.md).

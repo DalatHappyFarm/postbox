@@ -20,7 +20,7 @@ The dashboard words for them are in the [glossary](glossary.md).
   A mailbox with `MAX_NEW_LETTERS` unread letters (default 1000) answers 429 `mailbox full`, until letters leave the status new.
   The allowed origins and the rate limits come from the mailbox settings. A rate limit of the mailbox never goes above the instance limit.
   Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
-  Then counts and sizes, magic bytes and pixel count, stripping, and parallel R2 writes.
+  Then counts and sizes, magic bytes and pixel count, stripping, and parallel image writes.
   Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
   It deletes the images of letters older than 90 days, and letters closed more than 180 days ago.
   Returns `{id}`.
