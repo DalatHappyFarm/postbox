@@ -67,7 +67,8 @@ A single-page app can name its screens with `Postbox.setScreen("Checkout")`.
 ## Host API
 
 `window.Postbox` is the API of the host page.
-The script defines it at once, so a call that runs before the widget has loaded waits in a queue.
+The script defines it as soon as it runs, and a call made before the panel has loaded waits in a queue.
+A call made before the script runs needs the stub below.
 The widget runs the queued calls in order when it starts.
 
 | Call | What it does |
@@ -79,7 +80,12 @@ The widget runs the queued calls in order when it starts.
 | `Postbox.open(kind)` | Opens the panel; `kind` is `bug`, `idea` or `other` |
 | `Postbox.setScreen(name)` | The same as `setContext({ screen: name })` |
 
+An `async` script runs later than the code after it, so `Postbox` does not exist yet when your code calls it.
+Put this one-line stub before your first call.
+It keeps the calls, and the widget runs them in order when it starts.
+
 ```html
+<script>window.Postbox=window.Postbox||{q:[]};["init","identify","setContext","reset","open","setScreen"].forEach(function(m){Postbox[m]=Postbox[m]||function(){Postbox.q.push([m,[].slice.call(arguments)])}})</script>
 <script src="https://<your-postbox>/widget.js" async></script>
 <script>
   Postbox.init({ key: "pbk_...", button: "always" });
