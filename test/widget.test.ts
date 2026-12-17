@@ -1,5 +1,8 @@
 import { describe as group, expect, it } from "vitest";
-import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, thumbFits, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos, FIXED_MASK, maskList, matchesMask, holdsMask, maskedElements, LOG_CEILING, readDiagnostics, logEnabled, trimLogs, fitLog, requestId, requestEntry } from "../public/widget/lib.js";
+import vm from "node:vm";
+import { boxBetween, buildMeta, cleanUrl, cssPath, fieldName, frameOf, holds, holdsInput, MAX_MARKS, placeBadges, DEFAULT_LIMITS, describe, errorKey, errText, logsForSend, openingTag, pushLog, shortName, TRAIL_MAX, FAB_REST, initialFab, isDrag, isStagingHost, normalizeScreen, pickLang, readLimits, resizeDims, sendTimeout, showButton, slotsLeft, thumbFits, snapFab, STRINGS, testerFlag, MAX_HIDES, overlaps, styleSummary, makePhotos, FIXED_MASK, maskList, matchesMask, holdsMask, maskedElements, LOG_CEILING, readDiagnostics, logEnabled, trimLogs, fitLog, requestId, requestEntry,
+  NO_CONFIG, readConfig, withStrings, fieldLabel, cleanIdentity, cleanContext, mergeContext, fieldText, fieldProblem, planFields, fieldProblems, fieldsToSend, problemKey, serverFieldProblem, needsIdentity, serverOrigin } from "../public/widget/lib.js";
+import { checkFields } from "../lib/fields.ts";
 // Fake tokens built from parts, so secret scanners do not flag a literal token in the source.
 const FAKE_JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxIn0", "c2lnbmF0dXJl"].join(".");
 const SHORT_JWT = ["eyJhbGciOiJIUzI1NiJ9", "abc", "def"].join(".");
@@ -157,10 +160,10 @@ group("web widget helpers", () => {
   });
 
   it("maps failed sends to a message", () => {
-    expect([errorKey(0, ""), errorKey(429, "rate limit exceeded"), errorKey(401, "invalid project key"), errorKey(403, "origin not allowed"), errorKey(413, "images too large together"), errorKey(413, "text too long"), errorKey(415, "invalid jpeg"), errorKey(400, "text is required"), errorKey(500, "x"), errorKey(400, "invalid kind")])
-      .toEqual(["offline", "rate", "setup", "setup", "tooLarge", "textLong", "badImage", "empty", "server", "server"]);
+    expect([errorKey(0, ""), errorKey(429, "rate limit exceeded"), errorKey(401, "invalid project key"), errorKey(403, "origin not allowed"), errorKey(413, "images too large together"), errorKey(413, "text too long"), errorKey(415, "invalid jpeg"), errorKey(400, "text is required"), errorKey(500, "x"), errorKey(400, "invalid kind"), errorKey(403, "identify required"), errorKey(400, "missing field: email")])
+      .toEqual(["offline", "rate", "setup", "setup", "tooLarge", "textLong", "badImage", "empty", "server", "server", "identify", "server"]);
     for (const lang of LANGS) expect(STRINGS[lang].sentRef).toContain("#{id}");
-    for (const lang of LANGS) for (const k of ["offline", "rate", "setup", "tooLarge", "textLong", "badImage", "empty", "server"]) expect(STRINGS[lang].errors[k as keyof typeof STRINGS.en.errors], `${lang}.${k}`).toBeTruthy();
+    for (const lang of LANGS) for (const k of ["offline", "rate", "setup", "tooLarge", "textLong", "badImage", "empty", "server", "identify", "hostMissing", "required", "email", "phone", "choice", "invalid"]) expect(STRINGS[lang].errors[k as keyof typeof STRINGS.en.errors], `${lang}.${k}`).toBeTruthy();
   });
 
   // The consent text understated what the panel sends: the page address, the system, the language, the device id and the marks had no word in it.
@@ -199,6 +202,8 @@ group("web widget helpers", () => {
       for (const k of ["logs", "steps", "markFull", "removeMark", "hideFull", "hidden"] as const) expect(STRINGS[lang][k], `${lang}.${k}`).toContain("{n}");
       expect(STRINGS[lang].consent, `${lang}.consent`).toContain("{days}"); // the mailbox sets the days, so the text must not say a number
       expect(STRINGS[lang].consent, `${lang}.consent`).not.toMatch(/\b90\b/);
+      expect(STRINGS[lang].errors.hostMissing, lang).toContain("{name}");
+      for (const k of ["name", "email", "phone", "organization", "role", "userId", "environment", "appVersion", "screen"]) expect(STRINGS[lang].fields[k as keyof typeof STRINGS.en.fields], `${lang}.fields.${k}`).toBeTruthy(); // the label of each built-in field
     }
     expect([pickLang("vi", "en"), pickLang(undefined, "vi-VN"), pickLang("", "", ["vi", "en"]), pickLang(undefined, "en", ["vi"]), pickLang(undefined, undefined, [])]).toEqual(["vi", "vi", "vi", "en", "en"]);
     // A language it does not speak passes to the next one; region tags and underscores match their language.
@@ -452,7 +457,7 @@ group("panel CSS", () => {
   it("keeps form fields at 16px on touch screens, so iOS does not zoom the page on focus", async () => {
     const { readFile } = await import("node:fs/promises");
     const css = await readFile(new URL("../public/widget/app.js", import.meta.url), "utf8");
-    expect(css).toMatch(/@media \(pointer: coarse\) \{ textarea, input \{ font-size: 16px; \} \}/);
+    expect(css).toMatch(/@media \(pointer: coarse\) \{ textarea, input, select \{ font-size: 16px; \} \}/);
   });
 });
 
@@ -596,5 +601,265 @@ group("diagnostics in the widget", () => {
     expect([long.message.length, long.source.length, long.url.length, long.method]).toEqual([300, 300, 500, "GET"]);
     expect(fitLog({ kind: "request", message: "" })).toEqual({ kind: "request", message: "" });
     expect(fitLog({ kind: "console" })).toEqual({ kind: "console", message: "" });
+  });
+});
+
+group("widget form", () => {
+  const f = (key: string, extra: object = {}) => ({ key, label: null, type: "text", mode: "optional", source: "ask", ...extra }) as any;
+
+  it("reads GET /api/config and leaves out anything that does not pass the checks", () => {
+    expect(readConfig(null)).toEqual(NO_CONFIG);
+    expect(readConfig("nope")).toEqual(NO_CONFIG);
+    expect(readConfig({ form: { fields: "x" }, widget: 5, access: [] })).toEqual(NO_CONFIG);
+    const c = readConfig({
+      form: { fields: [
+        { key: "email", label: null, type: "email", mode: "required", source: "auto-or-ask" },
+        { key: "plan", label: " Plan ", type: "select", choices: ["free", "", 3, "pro"], mode: "optional", source: "ask" },
+        { key: "bad type", type: "text", mode: "optional", source: "ask" }, { key: "x", type: "color", mode: "optional", source: "ask" }, { key: "y", type: "text", mode: "maybe", source: "ask" },
+        { key: "z", type: "text", mode: "optional", source: "sometimes" }, { key: "empty", type: "select", choices: [], mode: "optional", source: "ask" }, { key: 7 }, null, "text",
+      ] },
+      widget: { launcher: { position: "top-left", label: "  Help  ", background: "#1A2B3C", text: "red", hidden: true }, strings: { send: "Go", "errors.empty": "", bad: 5 } },
+      access: { allowAnonymous: false },
+    });
+    expect(c.fields).toEqual([
+      { key: "email", label: null, type: "email", mode: "required", source: "auto-or-ask" },
+      { key: "plan", label: "Plan", type: "select", mode: "optional", source: "ask", choices: ["free", "pro"] },
+    ]);
+    expect(c.launcher).toEqual({ position: "top-left", label: "Help", background: "#1A2B3C", text: null, hidden: true });
+    expect(c.strings).toEqual({ send: "Go" });
+    expect(c.allowAnonymous).toBe(false);
+    expect(readConfig({ widget: { launcher: { position: "middle", label: "x".repeat(60) } } }).launcher).toMatchObject({ position: null, label: "x".repeat(40), hidden: false });
+    expect(readConfig({ form: { fields: Array.from({ length: 30 }, (_, i) => f(`k${i}`)) } }).fields).toHaveLength(19);
+  });
+
+  it("overrides the widget's texts by key and ignores a key that names no text", () => {
+    const base = STRINGS.en;
+    const t = withStrings(base, { send: "Submit", "errors.empty": "Type something.", "kinds.bug": "Defect", "fields.email": "E-mail", nope: "x", "errors.nope": "x", "kinds": "x", "kinds.bug.deep": "x", "": "x", send2: "" });
+    expect([t.send, t.errors.empty, t.kinds.bug, t.fields.email]).toEqual(["Submit", "Type something.", "Defect", "E-mail"]);
+    expect(t.kinds).toEqual({ ...base.kinds, bug: "Defect" });
+    expect(t).not.toHaveProperty("nope");
+    expect(base.send).toBe("Send"); // the base is not changed
+    expect(withStrings(base, { "__proto__.polluted": "x", "constructor.name": "x", "constructor.prototype.x": "y" })).toEqual(base);
+    expect(({} as any).polluted).toBeUndefined();
+    expect(withStrings(base, undefined)).toEqual(base);
+    for (const lang of LANGS) expect(withStrings(STRINGS[lang], { send: "Go" }).send, lang).toBe("Go");
+  });
+
+  it("names a field by its own label, else the widget's text for a built-in field, else its key", () => {
+    expect([fieldLabel(STRINGS.en, f("email")), fieldLabel(STRINGS.vi, f("phone")), fieldLabel(STRINGS.en, f("plan", { label: "Plan" })), fieldLabel(STRINGS.en, f("plan")), fieldLabel(STRINGS.en, f("constructor"))])
+      .toEqual(["Email", "Số điện thoại", "Plan", "plan", "constructor"]);
+  });
+
+  it("reads identify(): id becomes userId, text and numbers only, empty values dropped", () => {
+    expect(cleanIdentity({ id: 42, name: "  Ana ", email: "ana@example.com", phone: "", organization: null, role: { admin: true }, extra: "x", plan: "pro" })).toEqual({ userId: "42", name: "Ana", email: "ana@example.com" });
+    expect(cleanIdentity({ id: NaN, name: Infinity })).toEqual({});
+    for (const bad of [undefined, null, "Ana", 5, true]) expect(cleanIdentity(bad), String(bad)).toEqual({});
+  });
+
+  it("reads setContext(): environment, appVersion, screen and custom keys; who the reporter is is left to identify()", () => {
+    expect(cleanContext({ environment: "staging", appVersion: 12, screen: " Checkout ", plan: "pro", userId: "u", name: "Ana", email: "a@example.com", phone: "1", organization: "o", role: "r", "bad key": "x", Upper: "x", "1x": "x", obj: { a: 1 } }))
+      .toEqual({ environment: "staging", appVersion: "12", screen: "Checkout", plan: "pro", obj: "" });
+    expect(cleanContext(["a"])).toEqual({});
+    expect(cleanContext(null)).toEqual({});
+    const long = cleanContext({ __proto__: "x", constructor: "y" } as any);
+    expect(Object.getPrototypeOf(long)).toBe(Object.prototype);
+  });
+
+  it("merges setContext() calls into the page context, and an empty value removes its key", () => {
+    let page = {};
+    page = mergeContext(page, cleanContext({ screen: "Cart", plan: "pro" }));
+    page = mergeContext(page, cleanContext({ environment: "staging" }));
+    expect(page).toEqual({ screen: "Cart", plan: "pro", environment: "staging" });
+    page = mergeContext(page, cleanContext({ screen: null, plan: "" }));
+    expect(page).toEqual({ environment: "staging" });
+    expect(mergeContext({}, cleanContext({ screen: "A" }))).toEqual({ screen: "A" });
+  });
+
+  it("cleans a value as the server does: one line, or the lines of a textarea", () => {
+    expect([fieldText(f("a"), "  Ana\n## x\u0000 "), fieldText(f("a"), 12), fieldText(f("a"), null), fieldText(f("a"), {}), fieldText(f("a", { type: "textarea" }), " one\r\ntwo\u0000\n ")]).toEqual(["Ana ## x", "12", "", "", "one\ntwo"]);
+  });
+
+  it("plans the fields: hidden ones out, auto ones read-only with the page's value, the others asked and filled from it first", () => {
+    const form = [f("name", { mode: "hidden" }), f("email", { type: "email", mode: "required", source: "auto-or-ask" }), f("userId", { source: "auto" }), f("phone", { type: "phone", source: "ask" }), f("plan", { type: "select", choices: ["free", "pro"], source: "auto-or-ask" })];
+    const host = { name: "Ana", email: "ana@example.com", userId: "u1", phone: "0901 234 567", plan: "pro" };
+    expect(planFields(form, host).map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", true, "ana@example.com"], ["userId", true, "u1"], ["phone", false, "0901 234 567"], ["plan", true, "pro"]]);
+    // No page value: auto-or-ask is asked, auto is empty (not shown, not sent).
+    expect(planFields(form, {}).map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", false, ""], ["userId", true, ""], ["phone", false, ""], ["plan", false, ""]]);
+    // What the reporter typed wins over the page's value in an asked field, also when it is empty; never in an auto field.
+    expect(planFields(form, host, { phone: "", email: "x@example.com", userId: "u2" }).map((p: any) => [p.key, p.value])).toEqual([["email", "ana@example.com"], ["userId", "u1"], ["phone", ""], ["plan", "pro"]]);
+    expect(planFields(form, {}, { email: "me@example.com" }).map((p: any) => p.value)).toEqual(["me@example.com", "", "", ""]);
+    expect(planFields([], host)).toEqual([]);
+    expect(planFields(form, { constructor: "x", toString: "y" })[0].value).toBe("");
+  });
+
+  it("ignores a page value that fails the checks of its field, as if the page had given none", () => {
+    const form = [f("email", { type: "email", source: "auto-or-ask" }), f("phone", { type: "phone", source: "auto" }), f("plan", { type: "select", choices: ["free", "pro"], source: "ask" }), f("name", { source: "auto-or-ask" })];
+    const plan = planFields(form, { email: "not an email", phone: "call me", plan: "enterprise", name: "x".repeat(201) });
+    expect(plan.map((p: any) => [p.key, p.auto, p.value])).toEqual([["email", false, ""], ["phone", true, ""], ["plan", false, ""], ["name", false, ""]]);
+    expect(fieldsToSend(plan)).toEqual({});
+  });
+
+  it("checks a field like the server: required, email, phone, select, lengths", () => {
+    const p = (type: string, value: unknown, extra: object = {}) => fieldProblem(f("k", { type, choices: ["a", "b"], ...extra }), value);
+    expect([p("email", "ana@example.com"), p("email", "ana@example"), p("email", `${"a".repeat(64)}@${"b".repeat(185)}.com`), p("email", `${"a".repeat(64)}@${"b".repeat(186)}.com`)]).toEqual(["", "invalid", "", "invalid"]);
+    expect([p("phone", "+84 (90) 123-4567"), p("phone", "()"), p("phone", "1".repeat(40)), p("phone", "1".repeat(41)), p("phone", "12a")]).toEqual(["", "invalid", "", "invalid", "invalid"]);
+    expect([p("select", "a"), p("select", "c"), p("text", "x".repeat(200)), p("text", "x".repeat(201)), p("textarea", "x".repeat(2000)), p("textarea", "x".repeat(2001))]).toEqual(["", "invalid", "", "invalid", "", "invalid"]);
+    expect([p("text", ""), p("text", "   "), p("text", null), p("text", "", { mode: "required" }), p("text", "  ", { mode: "required" }), p("email", "bad", { mode: "required" })]).toEqual(["", "", "", "required", "required", "invalid"]);
+  });
+
+  it("agrees with the server on every value, so the panel never lets through what the server refuses, or the reverse", () => {
+    const cases: [string, string[]][] = [
+      ["email", ["ana@example.com", "a@b.c", "ana@", "@b.c", "a b@c.d", "a@@c.d", "a@b", "x".repeat(255), `${"a".repeat(64)}@${"b".repeat(185)}.com`, `${"a".repeat(64)}@${"b".repeat(186)}.com`, "\u00e9a@example.com", " ana@example.com "]],
+      ["phone", ["0901234567", "+84 (90) 123-4567", "()", "+", " ", "1".repeat(40), "1".repeat(41), "12.5", "tel: 123", "1\n2"]],
+      ["select", ["a", "b", "c", "A", "a,b", " a "]],
+      ["text", ["Ana", "x".repeat(200), "x".repeat(201), "Ana\nNguyen", " "]],
+      ["textarea", ["x".repeat(2000), "x".repeat(2001), "a\nb", "\n"]],
+    ];
+    for (const [type, values] of cases) for (const mode of ["optional", "required"]) for (const v of values) {
+      const field = f("k", { type, mode, choices: type === "select" ? ["a", "b"] : undefined });
+      const server = checkFields({ k: v }, [field], { anonymous: true });
+      expect(fieldProblem(field, v) === "", `${type} ${mode} ${JSON.stringify(v).slice(0, 30)}`).toBe("ok" in server);
+    }
+  });
+
+  it("lists what blocks a send: a required field that is empty or invalid, and a required auto field that the page did not give", () => {
+    const form = [f("email", { type: "email", mode: "required", source: "ask" }), f("userId", { mode: "required", source: "auto" }), f("name", { source: "ask" }), f("phone", { type: "phone", source: "ask" })];
+    expect(fieldProblems(planFields(form, {}, { phone: "abc" }))).toEqual([{ key: "email", problem: "required" }, { key: "userId", problem: "host" }, { key: "phone", problem: "invalid" }]);
+    expect(fieldProblems(planFields(form, { userId: "u1" }, { email: "ana@example.com" }))).toEqual([]);
+  });
+
+  it("sends only the fields that have a value, by key, in the order of the form; nothing for a hidden field", () => {
+    const form = [f("phone", { type: "phone" }), f("name", { mode: "hidden" }), f("email", { type: "email", source: "auto-or-ask" }), f("userId", { source: "auto" }), f("plan", { type: "select", choices: ["free"] })];
+    const plan = planFields(form, { name: "Ana", email: "ana@example.com", userId: 7 }, { phone: "  0901 234 567 " });
+    const sent = fieldsToSend(plan);
+    expect(sent).toEqual({ phone: "0901 234 567", email: "ana@example.com", userId: "7" });
+    expect(Object.keys(sent)).toEqual(["phone", "email", "userId"]);
+    expect(fieldsToSend([])).toEqual({});
+    expect(buildMeta({ kind: "bug", text: "t", fields: sent }).fields).toEqual(sent);
+    expect(buildMeta({ kind: "bug", text: "t", fields: {} })).not.toHaveProperty("fields");
+    expect(buildMeta({ kind: "bug", text: "t" })).not.toHaveProperty("fields");
+  });
+
+  it("turns a problem into the text of an error, and reads the server's answers about a field", () => {
+    expect([problemKey("text", "required"), problemKey("email", "invalid"), problemKey("phone", "invalid"), problemKey("select", "invalid"), problemKey("text", "invalid"), problemKey("textarea", "invalid")])
+      .toEqual(["required", "email", "phone", "choice", "invalid", "invalid"]);
+    expect([serverFieldProblem(400, "missing field: email"), serverFieldProblem(400, "invalid field: appVersion"), serverFieldProblem(400, "invalid fields"), serverFieldProblem(403, "missing field: email"), serverFieldProblem(400, undefined), serverFieldProblem(400, "invalid kind")])
+      .toEqual([{ key: "email", problem: "required" }, { key: "appVersion", problem: "invalid" }, null, null, null, null]);
+  });
+
+  it("asks for an identity only when the mailbox refuses anonymous letters, and only a userId, email or name counts", () => {
+    expect([needsIdentity(true, {}), needsIdentity(false, {}), needsIdentity(false, { role: "admin" }), needsIdentity(false, { userId: "1" }), needsIdentity(false, { email: "a@example.com" }), needsIdentity(false, { name: "Ana" })])
+      .toEqual([false, true, true, false, false, false]);
+  });
+
+  it("takes the server from the endpoint option when it is an http(s) URL, else from where the script came from", () => {
+    const src = "https://cdn.example.com/widget.js";
+    expect([serverOrigin(undefined, src), serverOrigin("https://postbox.example.com/anything?x=1", src), serverOrigin("http://localhost:8788", src), serverOrigin("https://postbox.example.com:8443/", src)])
+      .toEqual(["https://cdn.example.com", "https://postbox.example.com", "http://localhost:8788", "https://postbox.example.com:8443"]);
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "not a url", "/", "postbox.example.com", "", 5, null]) expect(serverOrigin(bad, src), String(bad)).toBe("https://cdn.example.com");
+    expect(serverOrigin(undefined, "")).toBe("");
+  });
+});
+
+group("widget launcher position", () => {
+  it("puts the button in the corner of the mailbox settings, below the tester's own drag and above data-position", () => {
+    expect([initialFab(null, "bottom-right"), initialFab(null, "bottom-left"), initialFab(null, "top-right"), initialFab(null, "top-left")])
+      .toEqual([{ side: "right", y: 1 }, { side: "left", y: 1 }, { side: "right", y: 0 }, { side: "left", y: 0 }]);
+    expect(initialFab('{"side":"left","y":0.3}', "bottom-right")).toEqual({ side: "left", y: 0.3 });
+    expect(initialFab(null, "middle")).toEqual({ side: "right", y: FAB_REST });
+    expect(initialFab(null, "constructor")).toEqual({ side: "right", y: FAB_REST });
+    expect(initialFab(null, null)).toEqual({ side: "right", y: FAB_REST });
+    const a = initialFab(null, "top-left");
+    a.y = 0.5;
+    expect(initialFab(null, "top-left").y).toBe(0); // a result can be changed without changing the next one
+  });
+});
+
+// The loader is a classic script that dynamic-imports the panel; the test runs it in a sandbox with the import replaced by a stub.
+group("widget loader", () => {
+  const run = async (data: Record<string, string> = {}, existing = false) => {
+    const { readFile } = await import("node:fs/promises");
+    const src = await readFile(new URL("../public/widget.js", import.meta.url), "utf8");
+    expect(src.match(/\bimport\(/g)).toHaveLength(1);
+    const started: any[][] = [];
+    const warned: string[] = [];
+    const imported: string[] = [];
+    const timers: (() => void)[] = [];
+    const me = { src: "https://hub.example.com/widget.js", dataset: data };
+    const win: any = existing ? { Postbox: { marker: true } } : {};
+    const sandbox = {
+      window: win, document: { currentScript: me, querySelector: () => null }, URL, setTimeout: (fn: () => void) => { timers.push(fn); },
+      console: { warn: (m: string) => warned.push(m) },
+      __import: (href: string) => { imported.push(href); return Promise.resolve({ start: (...a: any[]) => started.push(a) }); },
+    };
+    vm.runInNewContext(src.replace(/\bimport\(/, "__import("), sandbox);
+    const loaded = () => new Promise((r) => setImmediate(r));
+    return { win, started, warned, imported, timers, me, loaded };
+  };
+
+  it("with data-key, loads the panel at once and hands it the calls made before, in order, with their arguments", async () => {
+    const w = await run({ key: "pbk_test" });
+    w.win.Postbox.identify({ id: 7, email: "ana@example.com" });
+    w.win.Postbox.setContext({ environment: "staging" });
+    w.win.Postbox.setScreen("Cart");
+    w.win.Postbox.open("idea");
+    w.win.Postbox.reset();
+    await w.loaded();
+    expect(w.imported).toEqual(["https://hub.example.com/widget/app.js"]);
+    expect(w.started).toHaveLength(1);
+    const [script, queue, init] = w.started[0];
+    expect(script).toBe(w.me);
+    expect(init).toEqual({});
+    expect(queue).toEqual([["identify", [{ id: 7, email: "ana@example.com" }]], ["setContext", [{ environment: "staging" }]], ["setScreen", ["Cart"]], ["open", ["idea"]], ["reset", []]]);
+    expect(w.warned).toEqual([]);
+  });
+
+  it("has every host call from the first line, so a page can call it before anything loads", async () => {
+    const w = await run({ key: "pbk_test" });
+    for (const m of ["init", "identify", "setContext", "reset", "open", "setScreen"]) expect(typeof w.win.Postbox[m], m).toBe("function");
+  });
+
+  it("without data-key, waits for Postbox.init({ key, endpoint }), loads once, and passes the options on", async () => {
+    const w = await run();
+    w.win.Postbox.identify({ id: "u1" });
+    await w.loaded();
+    expect(w.imported).toEqual([]);
+    w.win.Postbox.init({ key: "pbk_test", endpoint: "https://postbox.example.com" });
+    w.win.Postbox.init({ key: "pbk_other" }); // the second call changes nothing
+    await w.loaded();
+    expect(w.imported).toHaveLength(1);
+    expect(w.started[0][2]).toEqual({ key: "pbk_test", endpoint: "https://postbox.example.com" });
+    expect(w.started[0][1]).toEqual([["identify", [{ id: "u1" }]]]);
+    expect(w.warned).toEqual([]);
+  });
+
+  it("warns when init has no key, and when no key arrives at all", async () => {
+    const w = await run();
+    w.win.Postbox.init({});
+    w.win.Postbox.init();
+    expect(w.warned).toHaveLength(2);
+    expect(w.imported).toEqual([]);
+    w.timers.forEach((t) => t());
+    expect(w.warned).toHaveLength(3);
+    expect(w.warned[2]).toContain("data-key");
+    const ok = await run({ key: "pbk_test" });
+    ok.timers.forEach((t) => t()); // started: nothing to warn about
+    expect(ok.warned).toEqual([]);
+  });
+
+  it("does nothing when the page already has a Postbox, and keeps the tag's data-key when init comes too", async () => {
+    const w = await run({ key: "pbk_test" }, true);
+    expect(w.win.Postbox).toEqual({ marker: true });
+    expect(w.imported).toEqual([]);
+    const tag = await run({ key: "pbk_test" });
+    tag.win.Postbox.init({ key: "pbk_other" });
+    await tag.loaded();
+    expect(tag.started).toHaveLength(1);
+    expect(tag.started[0][2]).toEqual({});
+  });
+
+  it("never reads the page's own Postbox API as a promise: its calls return nothing", async () => {
+    const w = await run({ key: "pbk_test" });
+    expect([w.win.Postbox.identify({}), w.win.Postbox.setContext({}), w.win.Postbox.reset(), w.win.Postbox.open()]).toEqual([undefined, undefined, undefined, undefined]);
   });
 });
