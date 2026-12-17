@@ -133,6 +133,8 @@ describe("validateSettings: errors say where and why", () => {
     ["an origin that matches a whole domain suffix", { access: { allowedOrigins: ["https://*.com"] } }, "access.allowedOrigins[0]: must be an origin like https://example.com, https://*.example.com or http://localhost:*"],
     ["21 origins", { access: { allowedOrigins: Array.from({ length: 21 }, (_, i) => `https://s${i}.example.com`) } }, "access.allowedOrigins: must have at most 20 items"],
     ["allowAnonymous as text", { access: { allowAnonymous: "no" } }, "access.allowAnonymous: must be true or false"],
+    ["allowAnonymous false with the default form", { access: { allowAnonymous: false } }, "access.allowAnonymous: needs a visible userId, email or name field"],
+    ["allowAnonymous false with userId, email and name hidden", { access: { allowAnonymous: false }, form: { fields: [{ key: "name", mode: "hidden" }, { key: "email", mode: "hidden" }, { key: "role", mode: "required", source: "ask" }] } }, "access.allowAnonymous: needs a visible userId, email or name field"],
     ["a rate limit of 0", { access: { rateLimits: { perIpHour: 0 } } }, "access.rateLimits.perIpHour: must be null or a whole number from 1 to 1000000"],
     ["a rate limit with a fraction", { access: { rateLimits: { perDeviceHour: 1.5 } } }, "access.rateLimits.perDeviceHour: must be null or a whole number from 1 to 1000000"],
     ["a rate limit as text", { access: { rateLimits: { perMailboxHour: "9" } } }, "access.rateLimits.perMailboxHour: must be null or a whole number from 1 to 1000000"],
@@ -279,8 +281,19 @@ describe("parseStored: a stored document never breaks a submit", () => {
   });
 });
 
+describe("allowAnonymous false", () => {
+  it("needs one of userId, email and name that the form does not hide", () => {
+    for (const key of ["userId", "email", "name"]) expect(ok({ access: { allowAnonymous: false }, form: { fields: [{ key, mode: "optional" }] } }).access.allowAnonymous).toBe(false);
+    expect(ok({ form: { fields: [{ key: "email", mode: "hidden" }] } }).access.allowAnonymous).toBe(true); // true needs no visible field
+  });
+  it("is not checked when a stored document is read, so an older document still loads", () => {
+    expect(parseStored({ access: { allowAnonymous: false } }).access.allowAnonymous).toBe(false);
+  });
+});
+
 describe("the public config and the redacted document", () => {
   const draft = ok({
+    form: { fields: [{ key: "email", mode: "optional" }] }, // allowAnonymous false needs a visible userId, email or name
     access: { allowedOrigins: ["https://a.example.com"], allowAnonymous: false, rateLimits: { perIpHour: 3 } },
     notify: { channels: [{ id: "tg", type: "telegram", botToken: "123:abc", chatId: "-100" }, { id: "wh", type: "webhook", url: "https://example.com/h" }] },
     privacy: { maskSelectors: [".p"], notice: "Hi" },

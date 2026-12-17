@@ -178,7 +178,8 @@ The server uses the lower of the mailbox value and the instance value.
 `allowAnonymous: false` is a polite gate, not a login.
 The host page gives the identity, and Postbox cannot verify it.
 The server counts only fields that the form keeps.
-Keep at least one of `userId`, `email` and `name` out of `hidden`, or every letter answers 403.
+So a `PUT` with `allowAnonymous: false` needs at least one of `userId`, `email` and `name` that is not `hidden`.
+Otherwise it answers 400 `access.allowAnonymous: needs a visible userId, email or name field`.
 
 ## Privacy
 

@@ -123,11 +123,14 @@ describe("letter fields", () => {
     expect(await err(await sent({ email: "bad" }))).toEqual([400, "invalid field: email"]); // a bad value is an error of its own
   });
 
-  it("allowAnonymous false counts only the values the form keeps: with these keys hidden, every letter is refused", async () => {
-    await configure({ allowAnonymous: false, fields: [{ key: "role", mode: "optional" }] });
+  it("allowAnonymous false with userId, email and name hidden: the settings refuse it, and an older document still answers 403", async () => {
+    const put = await t.admin("/api/projects/demo/settings", { method: "PUT", body: JSON.stringify({ form: { fields: [{ key: "role", mode: "optional" }] }, access: { allowAnonymous: false } }) });
+    expect(await err(put)).toEqual([400, "access.allowAnonymous: needs a visible userId, email or name field"]);
+    // A document saved before the rule: the server counts only the kept values, so no letter has an identity.
+    const doc = (await t.dbStore.settings("demo"))!;
+    expect(await t.dbStore.setSettings("demo", { ...doc, access: { ...doc.access, allowAnonymous: false } })).toBe(true);
     expect(await err(await sent({ userId: "u1", email: "tester@example.com", name: "Tester", role: "x" }))).toEqual([403, "identify required"]);
   });
-
   it("allowAnonymous true (the default) takes a letter with no identity", async () => {
     await configure({ fields: [{ key: "email", mode: "optional" }] });
     expect((await sent({})).status).toBe(201);

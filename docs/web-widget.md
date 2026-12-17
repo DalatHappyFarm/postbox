@@ -127,7 +127,7 @@ A value from the page that fails its check counts as no value.
 A mailbox can refuse anonymous letters (`access.allowAnonymous` is `false`).
 Then the widget stops the send until `identify` gave an `id`, an `email` or a `name`.
 The panel then says "Sign in to this site first, then send your feedback."
-The page owner must show at least one of `userId`, `email` and `name` for this, see [Settings](settings.md#access).
+The settings need at least one of `userId`, `email` and `name` to be visible for this, see [Settings](settings.md#access).
 
 The widget reads `GET /api/config` once.
 The button waits for the answer up to 2.5 seconds, and the panel waits up to 2.5 seconds too.
