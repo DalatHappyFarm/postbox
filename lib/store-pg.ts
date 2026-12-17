@@ -59,9 +59,9 @@ export function pgStore(raw: Sql): Store {
     },
     async insertLetter(l) {
       const [row] = await sql`
-        insert into feedback (project_id, kind, text, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail)
+        insert into feedback (project_id, kind, text, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail, fields)
         values (${l.project_id}, ${l.kind}, ${l.text}, ${l.screen}, ${l.app_version}, ${l.build}, ${l.platform}, ${l.device}, ${l.os}, ${l.locale}, ${l.url}, ${l.reporter_hash}, ${l.source},
-          ${l.logs ? JSON.stringify(l.logs) : null}::jsonb, ${l.marks ? JSON.stringify(l.marks) : null}::jsonb, ${l.trail ? JSON.stringify(l.trail) : null}::jsonb)
+          ${l.logs ? JSON.stringify(l.logs) : null}::jsonb, ${l.marks ? JSON.stringify(l.marks) : null}::jsonb, ${l.trail ? JSON.stringify(l.trail) : null}::jsonb, ${l.fields ? JSON.stringify(l.fields) : null}::jsonb)
         returning id::int as id`;
       return row.id;
     },
@@ -116,7 +116,7 @@ export function pgStore(raw: Sql): Store {
       return { rows, counts: counts && { status: counts[0] as any, screen: counts[1] as any } };
     },
     async letter(id) {
-      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail,
+      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail, f.fields,
         coalesce(f.marks, case when f.element is not null then jsonb_build_array(f.element || '{"type": "element"}') end) as marks,
         coalesce((select json_agg(json_build_object('position', a.position, 'kind', a.kind, 'bytes', a.bytes, 'content_type', a.content_type) order by a.position) from attachments a where a.feedback_id = f.id), '[]'::json) as attachments,
         coalesce((select json_agg(json_build_object('id', d.id::int, 'text', left(split_part(d.text, E'\n', 1), 200), 'attachment_count', d.attachment_count::int) order by d.id) from feedback d where d.duplicate_of = f.id), '[]'::json) as duplicates,

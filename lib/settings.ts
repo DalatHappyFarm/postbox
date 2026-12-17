@@ -321,6 +321,8 @@ export function validateSettings(input: unknown, current: Settings | null): { ok
     const ctx: Ctx = { current, stored: false };
     const doc = { version: SETTINGS_VERSION } as Draft;
     for (const k of SECTION_KEYS) (doc as Record<string, unknown>)[k] = SECTIONS[k](o[k], k, ctx);
+    // The server counts only the fields the form keeps, so a mailbox with all three hidden would answer 403 to every letter.
+    if (!doc.access.allowAnonymous && !doc.form.fields.some((f) => ["userId", "email", "name"].includes(f.key) && f.mode !== "hidden")) bad("access.allowAnonymous", "needs a visible userId, email or name field");
     return { ok: doc };
   } catch (e) {
     if (e instanceof Bad) return { error: e.message };

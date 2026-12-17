@@ -102,6 +102,19 @@ export function contextRows(i, now = Date.now()) {
   return rows;
 }
 
+const REPORTER_KEYS = [["name", "Name"], ["email", "Email"], ["phone", "Phone"], ["organization", "Organization"], ["role", "Role"], ["userId", "User ID"], ["environment", "Environment"]];
+/** The reporter fields of a letter as rows. Built-in keys first, in a fixed order, then custom keys A to Z: the database may reorder them. `screen` and `appVersion` have rows of their own. */
+export function reporterRows(i) {
+  const f = i.fields;
+  if (!f || typeof f !== "object") return [];
+  const has = (k) => typeof f[k] === "string" && f[k] !== "";
+  const own = new Set([...REPORTER_KEYS.map(([k]) => k), "screen", "appVersion"]);
+  return [
+    ...REPORTER_KEYS.filter(([k]) => has(k)).map(([k, label]) => ({ key: k, k: label, v: f[k] })),
+    ...Object.keys(f).filter((k) => !own.has(k) && has(k)).sort().map((k) => ({ key: k, k, v: f[k] })),
+  ];
+}
+
 /** Whole days an In progress letter has gone without any change (the agent may have stopped); 0 when it is fresh or not In progress. */
 export function stuckDays(i, now = Date.now()) {
   if (i.status !== "doing" || !i.updated_at) return 0;
@@ -321,6 +334,7 @@ export function brief(i) {
     "## Text",
     "",
     ...fenced(i.text),
+    ...(reporterRows(i).length ? ["", "## Reporter", "", ...fenced(reporterRows(i).map((r) => `- ${r.key}: ${line(r.v)}`).join("\n"))] : []),
     ...(i.marks?.length ? ["", `## Marked on the page (${i.marks.length})`, "", "Numbered like the red frames on the screenshot; boxes are in viewport pixels.", "", ...fenced(i.marks.map(markLine).join("\n"))] : []),
     ...(i.trail?.length ? ["", `## Steps before sending (${i.trail.length})`, "", ...fenced(i.trail.map((s) => `- ${stepLine(s)}`).join("\n"))] : []),
     ...(i.agent_note ? ["", "## Agent's note", "", ...fenced(i.agent_note)] : []),

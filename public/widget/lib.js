@@ -119,10 +119,13 @@ export function snapFab(cx, cy, width, height) {
   return { side: cx < width / 2 ? "left" : "right", y: Math.round(y * 1000) / 1000 };
 }
 
+// A corner of the mailbox settings (widget.launcher.position) as the side and the height: y 0 and 1 sit at the safe-area edges (see .fab).
+const CORNERS = { "top-left": { side: "left", y: 0 }, "top-right": { side: "right", y: 0 }, "bottom-left": { side: "left", y: 1 }, "bottom-right": { side: "right", y: 1 } };
+
 /**
- * The position the tester left the button at (stored JSON), else data-position at the default height.
+ * The position the tester left the button at (stored JSON), else the corner of the mailbox settings, else data-position (`left` or `right`) at the default height.
  * @param {string | null} stored
- * @param {string | undefined} position
+ * @param {string | null | undefined} position `top-left`, `top-right`, `bottom-left`, `bottom-right`, `left` or `right`
  * @returns {{ side: "left" | "right", y: number }}
  */
 export function initialFab(stored, position) {
@@ -132,6 +135,7 @@ export function initialFab(stored, position) {
   } catch {
     // not JSON: fall through to the default
   }
+  if (Object.hasOwn(CORNERS, position ?? "")) return { ...CORNERS[position] };
   return { side: position === "left" ? "left" : "right", y: FAB_REST };
 }
 
@@ -237,14 +241,187 @@ export function describe(ua, { w, h, dpr = 1, touch = 0 } = {}) {
 const clip = (v, max) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
 
 /**
- * The `meta` field of a submit; empty values are left out, every value fits the server's limits.
+ * The `meta` field of a submit; empty values are left out, every value fits the server's limits. `f.fields` (see fieldsToSend) goes along when it has a value.
  * @param {Record<string, unknown>} f
- * @returns {Record<string, string>}
+ * @returns {Record<string, any>}
  */
 export function buildMeta(f, maxText = DEFAULT_LIMITS.max_text) {
   const meta = { kind: f.kind, text: String(f.text || "").trim().slice(0, maxText), platform: "web" };
   for (const k of Object.keys(FIELD_MAX)) { const v = clip(f[k], FIELD_MAX[k]); if (v !== undefined) meta[k] = v; }
+  if (f.fields && Object.keys(f.fields).length) meta.fields = f.fields;
   return meta;
+}
+
+// ---- the form: what the mailbox asks for (GET /api/config), what the host page gives, what the reporter types ----
+// The server checks the same rules (lib/fields.ts); the panel checks them first, so the reporter sees an error at the field before anything is sent.
+
+const FIELD_MODES = ["hidden", "optional", "required"];
+const FIELD_SOURCES = ["auto", "ask", "auto-or-ask"];
+const FIELD_TYPES = ["text", "email", "phone", "textarea", "select"];
+const POSITIONS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+/** The longest value of each type, in characters. */
+export const FIELD_LIMITS = { text: 200, email: 254, phone: 40, textarea: 2000, select: 100 };
+const FIELD_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const FIELD_PHONE = /^(?=.*\d)[\d\s+\-()]+$/;
+const COLOR = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const NOTE_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+const FIELD_KEY = /^[a-z][a-zA-Z0-9_]{0,31}$/;
+/** Who the reporter is, by the keys of Postbox.identify() (its `id` is the field `userId`). */
+const WHO = ["name", "email", "phone", "organization", "role"];
+/** A letter is from an identified person when one of these fields has a value (the setting access.allowAnonymous). */
+export const IDENTITY_KEYS = ["userId", "email", "name"];
+
+const own = (o, k) => (o && typeof o === "object" && Object.hasOwn(o, k) ? o[k] : undefined);
+const line = (v, max) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+const color = (v) => (typeof v === "string" && COLOR.test(v) ? v : null);
+
+/** What the widget does when GET /api/config fails: no reporter field, no override, today's button. */
+export const NO_CONFIG = Object.freeze({
+  fields: [], allowAnonymous: true, strings: {}, launcher: { position: null, label: null, background: null, text: null, hidden: false },
+});
+
+/** The part of GET /api/config that the widget uses. Every value is checked: one that does not pass is left out, so a bad answer cannot break the panel. */
+export function readConfig(j) {
+  const fields = [];
+  const list = own(own(j, "form"), "fields");
+  for (const f of Array.isArray(list) ? list.slice(0, 19) : []) {
+    const key = own(f, "key"), type = own(f, "type");
+    if (typeof key !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(key) || !FIELD_TYPES.includes(type)) continue;
+    if (!FIELD_MODES.includes(own(f, "mode")) || !FIELD_SOURCES.includes(own(f, "source"))) continue;
+    const choices = type === "select" && Array.isArray(f.choices) ? f.choices.filter((c) => typeof c === "string" && c) : [];
+    if (type === "select" && !choices.length) continue;
+    fields.push({ key, label: line(f.label, 60), type, mode: f.mode, source: f.source, ...(type === "select" ? { choices } : {}) });
+  }
+  const widget = own(j, "widget"), L = own(widget, "launcher"), raw = own(widget, "strings");
+  const strings = Object.fromEntries(raw && typeof raw === "object" ? Object.entries(raw).slice(0, 100).filter(([, v]) => typeof v === "string" && v) : []);
+  const position = own(L, "position");
+  return {
+    fields, strings,
+    allowAnonymous: own(own(j, "access"), "allowAnonymous") !== false,
+    launcher: { position: POSITIONS.includes(position) ? position : null, label: line(own(L, "label"), 40), background: color(own(L, "background")), text: color(own(L, "text")), hidden: own(L, "hidden") === true },
+  };
+}
+
+/** The widget's texts with the mailbox's overrides on top. A key is the path of a text (`send`, `errors.empty`); a key that names no text is ignored. */
+export function withStrings(base, overrides = {}) {
+  const out = structuredClone(base);
+  for (const [path, text] of Object.entries(overrides)) {
+    if (typeof text !== "string" || !text) continue;
+    const names = path.split(".");
+    const last = names.pop();
+    let node = out;
+    for (const n of names) node = node && Object.hasOwn(node, n) && node[n] && typeof node[n] === "object" ? node[n] : null;
+    if (node && Object.hasOwn(node, last) && typeof node[last] === "string") node[last] = text;
+  }
+  return out;
+}
+
+/** The label of a field: its own, else the widget's text for a built-in field, else its key. */
+export function fieldLabel(t, f) {
+  if (f.label) return f.label;
+  const builtIn = own(t.fields, f.key);
+  return typeof builtIn === "string" ? builtIn : f.key;
+}
+
+const hostText = (v) => (typeof v === "string" ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+
+/** The values of `Postbox.identify(...)` by field key: `id` becomes `userId`. Text and numbers only; an empty value is left out. */
+export function cleanIdentity(o) {
+  const out = {};
+  if (!o || typeof o !== "object") return out;
+  for (const [key, v] of [["userId", o.id], ...WHO.map((k) => [k, o[k]])]) {
+    const s = hostText(v).trim();
+    if (s) out[key] = s;
+  }
+  return out;
+}
+
+/** The values of `Postbox.setContext(...)` by field key: `environment`, `appVersion`, `screen` and the custom keys of the form. Who the reporter is belongs to identify() and is dropped. An empty value stays, to clear a key. */
+export function cleanContext(o) {
+  const out = {};
+  if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+  for (const [k, v] of Object.entries(o)) if (FIELD_KEY.test(k) && k !== "userId" && !WHO.includes(k)) out[k] = hostText(v).trim();
+  return out;
+}
+
+/** `patch` (from cleanContext) over `page`: an empty value removes its key. */
+export function mergeContext(page, patch) {
+  const out = { ...page };
+  for (const [k, v] of Object.entries(patch)) { if (v) out[k] = v; else delete out[k]; }
+  return out;
+}
+
+/** A value as the server stores it: one line for every type but textarea, trimmed. */
+export function fieldText(f, v) {
+  const s = hostText(v);
+  return (f.type === "textarea" ? s.replace(/\r\n?/g, "\n").replace(NOTE_CONTROL, "") : s.replace(CONTROL, " ")).trim();
+}
+const good = (f, v) => v.length <= FIELD_LIMITS[f.type] && (f.type === "email" ? FIELD_EMAIL.test(v) : f.type === "phone" ? FIELD_PHONE.test(v) : f.type === "select" ? !!f.choices?.includes(v) : true);
+
+/** `required` for an empty required field, `invalid` for a value that fails the check of its type, else an empty text. */
+export function fieldProblem(f, value) {
+  const v = fieldText(f, value);
+  return !v ? (f.mode === "required" ? "required" : "") : good(f, v) ? "" : "invalid";
+}
+
+/**
+ * How the panel shows the fields. `fields` is the form of the mailbox, `host` the values the page gave by field key, `typed` what the reporter typed.
+ * A hidden field is left out. A field is `auto` (the page's value, shown read-only) or asked (an input, filled from the page's value first).
+ * A page value that fails the checks of its field counts as none.
+ * @returns {{ key: string, label: string | null, type: string, choices?: string[], mode: string, source: string, auto: boolean, value: string }[]}
+ */
+export function planFields(fields, host = {}, typed = {}) {
+  const plan = [];
+  for (const f of fields) {
+    if (f.mode === "hidden") continue;
+    let given = fieldText(f, own(host, f.key));
+    if (given && !good(f, given)) given = "";
+    const auto = f.source === "auto" || (f.source === "auto-or-ask" && !!given);
+    plan.push({ ...f, auto, value: auto ? given : Object.hasOwn(typed, f.key) ? typed[f.key] : given });
+  }
+  return plan;
+}
+
+/** What is wrong before the letter goes: `required` or `invalid` for a field that the reporter fills in, `host` for a required `auto` field that the page did not give. */
+export function fieldProblems(plan) {
+  const out = [];
+  for (const p of plan) {
+    const problem = fieldProblem(p, p.value);
+    if (problem) out.push({ key: p.key, problem: p.auto ? "host" : problem });
+  }
+  return out;
+}
+
+/** The `fields` of a letter: the planned values that are not empty, by key, in the order of the form. */
+export function fieldsToSend(plan) {
+  const out = {};
+  for (const p of plan) { const v = fieldText(p, p.value); if (v && good(p, v)) out[p.key] = v; }
+  return out;
+}
+
+/** The key in `t.errors` for a problem of a field. */
+export const problemKey = (type, problem) => (problem === "required" ? "required" : type === "email" || type === "phone" ? type : type === "select" ? "choice" : "invalid");
+
+/** `missing field: email` and `invalid field: email` of the server as the field and the problem; null for any other answer. */
+export function serverFieldProblem(status, error) {
+  const m = status === 400 ? /^(missing|invalid) field: (\w+)$/.exec(error ?? "") : null;
+  return m ? { key: m[2], problem: m[1] === "missing" ? "required" : "invalid" } : null;
+}
+
+/** The mailbox refuses anonymous letters and `fields` holds no value that says who sends this one. */
+export const needsIdentity = (allowAnonymous, fields) => !allowAnonymous && !IDENTITY_KEYS.some((k) => fields[k]);
+
+/** The origin of the Postbox server: the `endpoint` option when it is an absolute http(s) URL, else where the widget script came from. */
+export function serverOrigin(endpoint, scriptSrc) {
+  for (const u of [endpoint, scriptSrc]) {
+    if (typeof u !== "string" || !u) continue;
+    try {
+      const url = new URL(u);
+      if (/^https?:$/.test(url.protocol)) return url.origin;
+    } catch { /* try the next */ }
+  }
+  return "";
 }
 
 // ---- the page around the note: recent errors and failed requests, the last steps, and the parts the tester marked ----
@@ -464,6 +641,7 @@ export function styleSummary(get) {
 export function errorKey(status, error) {
   if (status === 0) return "offline";
   if (status === 429) return "rate";
+  if (status === 403 && error === "identify required") return "identify";
   if (status === 401 || status === 403) return "setup";
   if (status === 413) return error === "text too long" ? "textLong" : "tooLarge";
   if (status === 415) return "badImage";
@@ -495,7 +673,12 @@ export const STRINGS = {
       rate: "You have sent a lot in the last hour. Try again later.", setup: "Feedback is not set up correctly on this site.",
       tooLarge: "The images are too large. Remove one and try again.", textLong: "The note is too long.",
       badImage: "This image cannot be used. Add a JPEG or PNG.", server: "Something went wrong on the server. Try again.",
+      identify: "Sign in to this site first, then send your feedback.", hostMissing: "This site did not give a value that is needed: {name}.",
+      required: "Fill in this field.", email: "Enter a valid email address.", phone: "Enter a valid phone number.",
+      choice: "Choose one of the options.", invalid: "This value cannot be used.",
     },
+    required: "required", choose: "Choose\u2026",
+    fields: { name: "Name", email: "Email", phone: "Phone", organization: "Organization", role: "Role", userId: "User ID", environment: "Environment", appVersion: "App version", screen: "Screen" },
   },
   vi: {
     button: "Gửi góp ý", move: "kéo để di chuyển", title: "Gửi góp ý", close: "Đóng",
@@ -518,7 +701,12 @@ export const STRINGS = {
       rate: "Bạn đã gửi khá nhiều trong một giờ qua. Hãy thử lại sau.", setup: "Góp ý chưa được cài đúng trên website này.",
       tooLarge: "Ảnh quá lớn. Bỏ bớt một ảnh rồi thử lại.", textLong: "Ghi chú quá dài.",
       badImage: "Không dùng được ảnh này. Hãy thêm ảnh JPEG hoặc PNG.", server: "Máy chủ gặp lỗi. Hãy thử lại.",
+      identify: "Hãy đăng nhập vào trang này trước, rồi gửi góp ý.", hostMissing: "Trang này chưa cung cấp một giá trị cần thiết: {name}.",
+      required: "Hãy điền ô này.", email: "Hãy nhập địa chỉ email hợp lệ.", phone: "Hãy nhập số điện thoại hợp lệ.",
+      choice: "Hãy chọn một trong các lựa chọn.", invalid: "Không dùng được giá trị này.",
     },
+    required: "bắt buộc", choose: "Chọn\u2026",
+    fields: { name: "Họ tên", email: "Email", phone: "Số điện thoại", organization: "Tổ chức", role: "Vai trò", userId: "Mã người dùng", environment: "Môi trường", appVersion: "Phiên bản ứng dụng", screen: "Màn hình" },
   },
 };
 

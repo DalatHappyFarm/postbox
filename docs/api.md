@@ -12,15 +12,16 @@ The dashboard words for them are in the [glossary](glossary.md).
 - `GET /api/limits`: the active size limits for clients, cached for an hour: `max_attachments`, `max_image_bytes`, `max_total_bytes`, `max_thumb_bytes`, `max_text` and `image_types`.
 - `POST /api/submit` (CORS open on every answer, errors included, so a web page can read the reason; used by the kit and the web widget): header `X-Project-Key`, optional `X-Device-Id` (the per-device rate limit is per ip without it).
   When the mailbox has allowed origins, a request whose `Origin` is not on the list gets 403 `origin not allowed`, before the rate limit; a request without `Origin` (an app) is accepted.
-  Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
+  Multipart (kit 0.2.0): field `meta` (JSON `{kind, text, screen, app_version, build, platform, device, os, locale, url, device_id, fields}`), optional `screenshot` file, `photo` files in display order, optional `thumb` (small JPEG of the first image).
   JSON (kit 0.1.0, still accepted): the same fields plus `screenshot` as base64, stored as attachment 0.
   `text` is required, `kind` is `bug|idea|other`, `platform` is `ios|android|web`; images are JPEG or PNG by magic bytes, and JPEG metadata (EXIF, GPS) is stripped on the server.
+  `fields` is an object of reporter fields by key, for example `{"email": "tester@example.com", "plan": "pro"}`, see [Reporter fields](#reporter-fields).
   The header of each image must show at least 1 pixel and at most 40 million (8000 x 5000); otherwise 415.
   An IPv6 caller counts by its /64 in the rate limit, and an IPv4-mapped IPv6 address counts as the IPv4 address.
   A mailbox with `MAX_NEW_LETTERS` unread letters (default 1000) answers 429 `mailbox full`, until letters leave the status new.
   The allowed origins and the rate limits come from the mailbox settings. A rate limit of the mailbox never goes above the instance limit.
   Check order: project key, allowed origins, rate limit, mailbox full, `Content-Length` (411 if missing, 413 if too large, body unread).
-  Then counts and sizes, magic bytes and pixel count, stripping, and parallel image writes.
+  Then the text and the meta values, then `fields`, then counts and sizes, magic bytes and pixel count, stripping, and parallel image writes.
   Before it stores the letter, a submit also deletes old data, for at most 200 letters per kind of work.
   It deletes the images of letters older than the `imageRetentionDays` of their mailbox (default 90).
   It deletes letters closed for longer than the `closedLetterRetentionDays` of their mailbox (default 180).
@@ -65,7 +66,7 @@ There are three kinds of token:
 
 - `GET /api/feedback`: filters `project`, `status` (comma list, `new,ready`), `kind`, `screen`, `build`, `priority` (`0`-`3` or `none`), `label`, `source` (`app|web`), `q` (case-insensitive search in the text, the decision and the agent's note); `sort` is `new` (default), `old` or `priority` (priority, then oldest); `limit` (max 200) and `cursor`.
   The first page (no `cursor`) also carries `counts`: `{status: {new, ready, doing, done, wont_fix, duplicate}, screen: [{screen, n}]}` with the top 20 screens, computed for the same `project`, `kind` and `q` but not the other filters, in two grouped queries.
-- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `facts_confirmed`, `attachments`, `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one) and `events` (the thread of the letter, see [Events](#events)).
+- `GET /api/feedback/:id`: the letter with `priority`, `labels`, `duplicate_of`, `source`, `agent_note`, `facts_confirmed`, `fields` (the reporter fields, `null` when the letter has none, see [Reporter fields](#reporter-fields)), `attachments`, `duplicates` (`[{id, text, attachment_count}]`, the letters that point at this one) and `events` (the thread of the letter, see [Events](#events)).
   Every letter, in the list too, carries `facts_confirmed` (a boolean, `false` by default): see [Facts confirmation](#facts-confirmation).
 - `PATCH /api/feedback/:id`: any of `status`, `note` (the owner's decision for the agent), `agent_note` (the agent's own note: progress, or what it changed and how it checked; the CLI writes it), `priority` (0 urgent, 1 high, 2 normal, 3 low, `null` unset), `labels` (at most 8 of 1-32 characters `a-z0-9-`), `duplicate_of` (id in the same project; sets status `duplicate`; `null` clears it).
   Leaving the `duplicate` status drops the pointer.
@@ -77,8 +78,45 @@ There are three kinds of token:
 - `POST /api/feedback/bulk`: `{ids: [...], patch: {status?, priority?, labels_add?, labels_remove?}}`, at most 200 ids, one statement; all ids must exist or nothing changes (404).
   Returns `{updated}`.
 - `POST /api/feedback`: add a letter by hand (source `web`, no rate limit): multipart with `meta` (as for submit, plus `project` slug), `photo` files and an optional `thumb`; same limits, magic-byte, pixel-count and JPEG-metadata rules as submit, and no `MAX_NEW_LETTERS` cap.
+  A `fields` value in `meta` gets the type checks of the form of the mailbox `project`, but not the `required` and `allowAnonymous` rules.
   Returns `{id}`.
 - `GET /api/feedback/:id/attachments/:position`, `GET /api/feedback/:id/thumb`, `GET /api/feedback/:id/screenshot` (alias of attachment 0).
+
+### Reporter fields
+
+`fields` holds what the reporter typed and what the host page gave.
+The built-in keys are `name`, `email`, `phone`, `organization`, `role`, `userId`, `environment`, `appVersion` and `screen`.
+The custom fields of the form add their own keys.
+The mailbox settings decide which keys it may have, see [Settings](settings.md#form).
+A letter from before the migration, or from a client that sends none, has `fields: null`.
+
+```json
+{ "fields": { "email": "tester@example.com", "name": "Tester", "plan": "pro" } }
+```
+
+- Every value is a text.
+  The server trims it, and cleans a one-line value to one line.
+  An empty value counts as no value.
+- The server keeps only the keys that the form of the mailbox has with a `mode` other than `hidden`.
+  It drops any other key with no error.
+- The server checks each kept value by the `type` of its field:
+  - `email`: the form `a@b.c`, at most 254 characters.
+  - `phone`: digits, spaces and `+-()`, with at least one digit, at most 40 characters.
+  - `select`: one of the `choices`.
+  - `text`: at most 200 characters. `textarea`: at most 2000.
+- Errors, all before the letter is stored:
+  - `400 {"error": "invalid fields"}`: `fields` is not an object.
+  - `400 {"error": "invalid field: <key>"}`: a value is not a text or fails its check.
+  - `400 {"error": "missing field: <key>"}`: a `required` field has no value.
+  - `403 {"error": "identify required"}`: the mailbox has `access.allowAnonymous: false` and the letter has no `userId`, `email` or `name`.
+- `fields` is in `GET /api/feedback/:id` and in the brief.
+  The list `GET /api/feedback` does not return it.
+- Postgres keeps `fields` as `jsonb`, which does not keep the order of the keys.
+  Sort the keys yourself when the order matters.
+- The migration `0019_letter_fields.sql` (D1: `0007_letter_fields.sql`) adds the column `fields`.
+  A letter with `fields` has at most 100000 bytes of them, and the column checks that.
+  The old columns `screen`, `app_version` and the rest stay.
+- Deleting a letter deletes its `fields`.
 
 ### Facts confirmation
 

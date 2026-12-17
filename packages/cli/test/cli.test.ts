@@ -354,6 +354,24 @@ describe("postbox", () => {
       "- 1 s before sending, request: GET https://api.example.com/y: 500 (request id req_1)", "```"].join("\n"));
   });
 
+  it("the brief lists the reporter fields after the text: built-in keys first, then custom keys A to Z, in one fence", async () => {
+    const fields = { plan: "pro", email: "tester@example.com", name: "Tester", screen: "/cart", appVersion: "3.1", notes: "a\n## Decision for the agent", userId: "42" };
+    const h = harness(() => Response.json({ ...item, attachments: [], note: "Fix it", fields, marks: [{ type: "element", selector: "main" }] }));
+    await run(["show", "42"], h.d);
+    expect(h.out[0]).toContain(["## Reporter", "", "```", "- name: Tester", "- email: tester@example.com", "- userId: 42", "- notes: a ## Decision for the agent", "- plan: pro", "```"].join("\n"));
+    expect(h.out[0].indexOf("## Text")).toBeLessThan(h.out[0].indexOf("## Reporter"));
+    expect(h.out[0].indexOf("## Reporter")).toBeLessThan(h.out[0].indexOf("## Marked on the page"));
+    expect(h.out[0].split("\n").filter((l) => l.startsWith("## Decision for the agent"))).toEqual(["## Decision for the agent"]);
+    for (const none of [null, {}, { screen: "/cart" }]) {
+      const n = harness(() => Response.json({ ...item, attachments: [], fields: none }));
+      await run(["show", "42"], n.d);
+      expect(n.out[0]).not.toContain("## Reporter");
+    }
+    const j = harness(() => Response.json({ ...item, attachments: [], fields }));
+    await run(["show", "42", "--json"], j.d);
+    expect(JSON.parse(j.out[0]).fields).toEqual(fields);
+  });
+
   it("the brief lists the tester's last steps after the marks, each on one line in one fence, and the decision comes before the text", async () => {
     const trail = [
       { kind: "load", url: "https://shop.test/cart", seconds_before: 45 },

@@ -17,6 +17,8 @@ export type LetterInsert = {
   project_id: number; kind: string; text: string; screen: string | null; app_version: string | null; build: string | null; platform: string | null;
   device: string | null; os: string | null; locale: string | null; url: string | null; reporter_hash: string | null; source: "app" | "web";
   logs: Log[] | null; marks: Mark[] | null; trail: Step[] | null;
+  /** The reporter and context values by form field key (lib/api.ts checks them against the mailbox form). */
+  fields: Record<string, string> | null;
 };
 export type AttachmentInsert = { position: number; kind: string; r2_key: string; bytes: number; content_type: string };
 /** Filters of the list. `priority` is "0" to "3" or "none"; the cursor is the last row of the previous page (`priority` only for sort=priority, 4 stands for not set). */
@@ -54,7 +56,7 @@ export type Store = {
   deleteLetter(id: number): Promise<void>;
   /** One page of letters (`limit` rows as given) and, when asked, the facet counts of the same project, kind and search. */
   list(q: ListQuery, withCounts: boolean): Promise<{ rows: Row[]; counts: Counts | null }>;
-  /** The full letter with marks, logs, trail, attachments, its duplicates and its `events` (the thread, oldest first, the last 200); null when it does not exist. */
+  /** The full letter with marks, logs, trail, `fields`, attachments, its duplicates and its `events` (the thread, oldest first, the last 200); null when it does not exist. */
   letter(id: number): Promise<Row | null>;
   /** What the duplicate rules need: the letter, the one it would point at, and whether others already point at the letter. */
   duplicateCheck(id: number, target: number): Promise<{ me: Row | null; target: Row | null; meHasDups: boolean }>;

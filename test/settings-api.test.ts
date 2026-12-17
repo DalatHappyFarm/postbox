@@ -65,7 +65,7 @@ describe("GET and PUT /api/projects/:slug/settings", () => {
   });
 
   it("replaces the whole document: a field left out goes back to its default", async () => {
-    await put({ privacy: { notice: "x" }, access: { allowAnonymous: false } });
+    await put({ form: { fields: [{ key: "email", mode: "optional" }] }, privacy: { notice: "x" }, access: { allowAnonymous: false } });
     expect(await (await put({})).json()).toEqual(DEFAULT_SETTINGS);
     expect(await (await get()).json()).toEqual(DEFAULT_SETTINGS);
   });

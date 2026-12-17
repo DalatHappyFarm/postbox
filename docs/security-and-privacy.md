@@ -70,6 +70,7 @@ Postbox stores:
 - the device model (on the web: browser and viewport), the OS and the locale,
 - the page address on the web (cleaned as described in the [web widget guide](web-widget.md#redaction-and-masking)),
 - a random per-install or per-browser id,
+- the reporter fields that the mailbox form asks for, such as a name, an email or a phone number, typed by the user or given by the host page,
 - the screenshot and photos the tester chooses to send.
 
 From the web widget in tester mode it also stores:
@@ -84,6 +85,12 @@ A mailbox can turn off the errors or the failed requests.
 It also sets how many entries a letter keeps (at most 50 of each), see [Settings](settings.md#diagnostics).
 A mailbox can also add CSS selectors to the parts that the screenshot covers, see [Settings](settings.md#mask-selectors).
 Password fields, card fields and `data-postbox-mask` stay covered whatever the settings say.
+
+The reporter fields are personal data.
+The server drops a key that the form does not have, so a client cannot store extra data.
+It deletes the fields together with the letter.
+The widget keeps what the host page gave (`identify` and `setContext`) in memory only, never in `localStorage`.
+The server cannot verify these values, so treat them as a claim.
 
 The kit and the web widget ask the tester for consent once.
 When the panel opens, each reads `GET /api/limits`: no note, image, id or page path goes with it, only what every request shows (the IP address, the browser headers, the origin of the page).

@@ -7,10 +7,9 @@ A mailbox keeps all of them in one JSON document.
 
 You edit the document in the dashboard, through the API, with the CLI, or as code, see [Edit settings](#edit-settings).
 The server stores and checks every setting.
-The allowed origins, the rate limits, the privacy settings and the diagnostics already change what Postbox does.
-`GET /api/config` already serves the parts that the widget reads.
-The notify channels and the quiet spell work now, see [Notifications](notifications.md).
-The other settings take effect as the features that read them ship: the form fields.
+Every section acts now: the form, the access rules, the privacy settings, the diagnostics, the notify channels and the widget.
+`GET /api/config` serves the parts that the widget reads.
+For the notify channels and the quiet spell, see [Notifications](notifications.md).
 
 ## The three layers
 
@@ -21,7 +20,7 @@ The layer above limits each layer.
 |---|---|---|
 | Instance | Environment variables and `wrangler.toml` | Sets the defaults and the hard limits for every mailbox, for example `RATE_PER_DEVICE_HOUR`. See [Self-hosting](self-hosting.md#limits) |
 | Mailbox | The settings document in the database | Sets the policy of one mailbox, inside the instance limits |
-| Host page | `data-` attributes and, later, the widget calls | Gives values only, for example the name of the signed-in user. It never changes a policy |
+| Host page | `data-` attributes and the widget calls `identify` and `setContext` | Gives values only, for example the name of the signed-in user. It never changes a policy |
 
 A mailbox cannot go past the instance.
 Postbox stores a rate limit above the instance limit as you wrote it, but the server uses the lower value.
@@ -143,17 +142,44 @@ The built-in fields and their defaults:
 The defaults ask the reporter for nothing.
 The widget already sends the screen and the app version as context, so those two stay on.
 
+The form now acts in two places.
+
+- The widget shows the fields in this order, see [Reporter fields](web-widget.md#reporter-fields).
+  It shows a `hidden` field nowhere and sends no value for it.
+- The server keeps the field values of a letter, in `fields`, by key.
+  It drops the key of a `hidden` field and a key that the form does not have, with no error.
+  A `required` field with no value answers 400 `missing field: <key>`.
+  A value must be a text, and the server trims it.
+- The server checks the value of a field by its `type`.
+  A value that fails answers 400 `invalid field: <key>`.
+  An `email` has the form `a@b.c`, at most 254 characters.
+  A `phone` has digits, spaces and `+-()`, with at least one digit, at most 40 characters.
+  A `select` value is one of the `choices`.
+  A `text` has at most 200 characters, and a `textarea` at most 2000.
+- A letter that an admin adds by hand (`POST /api/feedback`) gets the same type checks.
+  It does not need the `required` fields.
+
+A built-in key and a custom key are the same to the server.
+The widget sends `screen` and `appVersion` in `fields` and also as the old values `screen` and `app_version`.
+The letter keeps both.
+
 ## Access
 
 | Setting | Default | Limit |
 |---|---|---|
 | `allowedOrigins` | `[]` (any origin) | At most 20 origins, as in [Security and privacy](security-and-privacy.md#allowed-origins) |
-| `allowAnonymous` | `true` | When `false`, a letter must carry a value from the host page's `identify` call |
+| `allowAnonymous` | `true` | When `false`, a letter must carry a `userId`, an `email` or a `name`, or the server answers 403 `identify required` |
 | `rateLimits.perDeviceHour` | `null` | A whole number from 1 to 1000000. `null` is the instance value `RATE_PER_DEVICE_HOUR` |
 | `rateLimits.perIpHour` | `null` | The same. `null` is `RATE_PER_IP_HOUR` |
 | `rateLimits.perMailboxHour` | `null` | The same. `null` is `RATE_PER_PROJECT_HOUR` |
 
 The server uses the lower of the mailbox value and the instance value.
+
+`allowAnonymous: false` is a polite gate, not a login.
+The host page gives the identity, and Postbox cannot verify it.
+The server counts only fields that the form keeps.
+So a `PUT` with `allowAnonymous: false` needs at least one of `userId`, `email` and `name` that is not `hidden`.
+Otherwise it answers 400 `access.allowAnonymous: needs a visible userId, email or name field`.
 
 ## Privacy
 
@@ -255,8 +281,10 @@ See [Notifications](notifications.md) for the messages, the webhook event and ho
 | `launcher.label` | `null` (the widget's own text) | At most 40 characters |
 | `launcher.background` | `null` (the widget's own color) | `#rgb` or `#rrggbb` |
 | `launcher.text` | `null` | `#rgb` or `#rrggbb` |
-| `launcher.hidden` | `false` | When `true`, the button is not shown, and the host page opens the form |
+| `launcher.hidden` | `false` | When `true`, the button is not shown, and the host page opens the form with `Postbox.open()` |
 | `strings` | `{}` | At most 100 texts. A key has 1 to 64 characters from `a-z`, `A-Z`, `0-9`, `_` and `.`. A value has 1 to 500 characters. Delete a key to use the widget's own text |
+
+The widget applies this section as [The launcher and the texts](web-widget.md#the-launcher-and-the-texts) describes, with the list of keys of `strings`.
 
 ## Secrets
 
@@ -327,7 +355,7 @@ It checks the key and the origin as submit does, and the answer is not cached.
   },
   "widget": {
     "launcher": { "position": "bottom-left", "label": "Feedback", "background": "#1a2b3c", "text": "#ffffff", "hidden": false },
-    "strings": { "panel.title": "Send feedback" }
+    "strings": { "title": "Tell us what you think" }
   }
 }
 ```
