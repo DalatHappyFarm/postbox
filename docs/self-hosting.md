@@ -196,7 +196,7 @@ Keep the bucket private.
 Postbox serves every image through the API, after it checks the token of the caller.
 On AWS S3, switch Block Public Access on for the bucket.
 Postbox needs three rights on the objects of the bucket only: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`.
-The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same 90-day safety net.
+The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same safety net, set to the largest `imageRetentionDays` of your mailboxes.
 
 ## Setup
 

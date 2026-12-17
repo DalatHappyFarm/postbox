@@ -204,6 +204,7 @@ The first-open text names the `imageRetentionDays` of the mailbox.
 | `console` | Uncaught errors, unhandled promise rejections and calls of `console.error` |
 | `network` | Requests that failed (status 400 or more, or no answer) and files of the page that did not load |
 
+The widget does not capture `console.warn` or other console calls.
 A request entry has the method, the address, the status, how long it took in milliseconds, and the request id.
 The request id is the first of the response headers `x-request-id`, `cf-ray` and `x-vercel-id` that the page can read.
 A response from another origin shows its headers only when its server lists them in `Access-Control-Expose-Headers`.
