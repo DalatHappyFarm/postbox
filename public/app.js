@@ -2,7 +2,9 @@ import { describe as describeUa } from "./widget/lib.js";
 import { cleanToken, STATUS_LABEL, KINDS, KIND_LABEL, PLATFORMS, PRIORITIES, priorityLabel, SORTS, TOKEN_KEY, migrateToken, firstLine, shortcutAction,
   decodeHash, encodeHash, stateQuery, listQuery, viewCount, inView, DEFAULT_STATE, nextAfter, stepId, progress, undoStack, undoGroups, groupByScreen, knownLabels,
   normalizeLabel, labelError, searchId, resizeDims, fitScale, clampView, zoomAt, relativeTime, stuckDays, logWhat, stepVerb, stepWhat, splitTitle, summary, contextRows, brief, briefMany, appendItems, thumbPath, moreBadge, buildLabel, widgetSnippet,
-  COUNTERS, VIEW_WORD, rowTime, fmtTime, fullTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines } from "/lib.js";
+  COUNTERS, VIEW_WORD, rowTime, fmtTime, fullTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines,
+  SETTINGS_TABS, MAX_CUSTOM_FIELDS, MAX_CHANNELS, MAX_STRINGS, BUILT_IN_FIELDS, FIELD_MODES, FIELD_SOURCES, FIELD_TYPES, POSITIONS, CHANNELS, settingsToDraft, draftToDocument, settingsChanged, duplicateString,
+  splitLines, joinLines, countValue, isBuiltIn, customCount, moveItem, addCustomField, addChannel, savedChannel, secretState, settingsError, pathChain, errorTab, settingsHash, settingsRoute } from "/lib.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -69,7 +71,7 @@ function signOut(message = "") {
   // A paired phone's token is deleted on the server too; a failure does not stop the sign out.
   if (!message && token.startsWith("pbd_")) fetch("/api/devices/current", { method: "DELETE", headers: { authorization: `Bearer ${token}` }, keepalive: true }).catch(() => {});
   token = ""; store.set("");
-  items = []; detail = null; picked.clear(); drops(true);
+  items = []; detail = null; picked.clear(); drops(true); hideSettings();
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   $("app").hidden = true; $("login").hidden = false;
   const err = $("login-error");
@@ -130,6 +132,9 @@ function applyHash() {
   const pair = /^#pair=([0-9a-f]{32})$/.exec(location.hash)?.[1];
   if (pair) { claimPair(pair); return; } // a pairing link opened in a tab that already shows Postbox
   if (!ready) return;
+  const box = settingsRoute(location.hash);
+  if (box) { if (sv?.slug !== box) openSettings(box, false); return; }
+  if (sv && !leaveSettings()) { history.pushState({ settings: true }, "", settingsHash(sv.slug)); return; } // Back with changes that are not saved
   const n = decodeHash(location.hash);
   const refilter = FILTER_KEYS.some((k) => n[k] !== S[k]);
   const letter = n.letter !== S.letter, tr = n.triage !== S.triage, group = n.group !== S.group;
@@ -237,6 +242,7 @@ function renderFilters() {
     chip(S.project ? boxName(S.project) : "All mailboxes", !!S.project, () => [
       { label: "All mailboxes", on: !S.project, n: knownProjects ? unreadAll() : null, badge: true, click: () => setFilter({ project: "" }) },
       ...projects.map((p) => ({ label: p.name, on: S.project === p.slug, n: unreadBy(p), badge: true, click: () => setFilter({ project: p.slug }) })),
+      ...(projects.length ? [{ sep: true }, { h: "Mailbox settings" }, ...settingsEntries()] : []),
     ]),
     chip(S.priority ? (S.priority === "none" ? "Not set" : priorityLabel(Number(S.priority))) : "Priority", !!S.priority, () => [
       anyOf("priority", "Any priority"),
@@ -479,7 +485,7 @@ function toast(msg, onUndo, ms = 7000) {
   t.hidden = false; t.style.bottom = "20px";
   // sit above a bar that would cover it (bulk bar, sticky decision bar on narrow panes)
   const tr = t.getBoundingClientRect();
-  for (const bar of [$("bulk"), document.querySelector(".comp")]) {
+  for (const bar of [$("bulk"), document.querySelector(".comp"), document.querySelector(".sbar")]) {
     const r = bar && !bar.hidden ? bar.getBoundingClientRect() : null;
     if (r && r.height && r.left < tr.right && r.right > tr.left && r.top < tr.bottom && r.bottom > tr.top) t.style.bottom = `${innerHeight - r.top + 12}px`;
   }
@@ -1370,6 +1376,7 @@ document.addEventListener("keydown", (e) => {
   if ($("app").hidden || e.metaKey || e.ctrlKey || e.altKey) return;
   if (menu || document.querySelector("dialog[open]")) return; // a menu or a dialog owns its keys; Esc closes it
   const t = e.target;
+  if (sv) { if (e.key === "Escape") { if (typing(t)) t.blur(); else closeSettings(); } return; } // the Settings view has no list shortcuts
   if (e.key === "Escape") {
     if (typing(t)) { t.blur(); return; }
     if (S.triage) exitTriage();
@@ -1392,6 +1399,7 @@ document.addEventListener("keydown", (e) => {
   else if (a === "search") $("q").focus();
   else if (a === "help") $("keys").showModal();
   else if (a === "allMail") setFilter({ project: "" });
+  else if (a === "settings") chooseSettings();
   else if (a === "new") newLetter();
   else if (a === "triage") (S.triage ? exitTriage() : startTriage());
   else if (a === "undo") doUndo();
@@ -1410,6 +1418,415 @@ document.addEventListener("keydown", (e) => {
   else if (a.startsWith("priority:")) setPriority(Number(a.slice(9)));
 });
 
+/* ---------- mailbox settings: edited as a draft, saved as the whole document (docs/settings.md) ---------- */
+
+let sv = null; // the open Settings view: {slug, base, draft, tab, error, busy}; null when it is closed. `base` is the saved document, `draft` the copy that is edited.
+let svSeq = 0;
+const svTitle = () => `Settings · ${boxName(sv.slug)}`;
+const settingsEntries = () => projects.map((p) => ({ label: p.name, click: () => openSettings(p.slug) }));
+
+/** The sliders button and `g s`: the mailbox that is selected, the only one there is, or a menu to choose. */
+function chooseSettings() {
+  const slug = S.project || (projects.length === 1 ? projects[0].slug : "");
+  if (slug) openSettings(slug);
+  else if (projects.length) openMenu($("settings-btn"), [{ h: "Mailbox settings" }, ...settingsEntries()]);
+  else toast(knownProjects ? "No mailbox yet. Add one with postbox project add." : "The mailboxes are still loading.");
+}
+
+function openSettings(slug, push = true) {
+  if (sv?.slug === slug) return;
+  if (sv && !leaveSettings()) { if (!push) history.pushState({ settings: true }, "", settingsHash(sv.slug)); return; } // Back or Forward left the view: put its entry back
+  if (S.triage) exitTriage();
+  saveDraft(); closeMenu();
+  if (push) history.pushState({ settings: true }, "", settingsHash(slug));
+  sv = { slug, base: null, draft: null, tab: "form", error: null, busy: false };
+  document.body.classList.add("settings"); $("settings").hidden = false;
+  $("sv-title").textContent = svTitle(); $("sv-title").focus({ preventScroll: true });
+  $("sv-tabs").replaceChildren();
+  paintSvBar(); loadSettings();
+}
+
+async function loadSettings() {
+  const mine = sv;
+  const sk = el("div", "skeleton-detail"); sk.setAttribute("aria-busy", "true"); sk.append(el("i"), el("i"), el("i"));
+  $("sv-body").replaceChildren(sk);
+  try {
+    const doc = await getJson(`/api/projects/${encodeURIComponent(mine.slug)}/settings`);
+    if (sv !== mine) return;
+    mine.base = settingsToDraft(doc); mine.draft = structuredClone(mine.base);
+    paintSettings();
+  } catch (e) {
+    if (e instanceof AuthError || sv !== mine) return;
+    const gone = e.message.startsWith("404"), m = el("div", "empty");
+    m.append(el("strong", "", gone ? "This mailbox does not exist." : "Could not load the settings."), el("span", "", gone ? "It may have been removed. Go back and pick another." : `${why(e)}. Check your connection, then try again.`));
+    if (!gone) { const b = el("button", "", "Try again"); b.type = "button"; b.addEventListener("click", loadSettings); m.append(b); }
+    $("sv-body").replaceChildren(m);
+  }
+}
+
+function hideSettings() {
+  if (!sv) return;
+  const had = $("settings").contains(document.activeElement);
+  sv = null;
+  document.body.classList.remove("settings"); $("settings").hidden = true;
+  if (had) $("settings-btn").focus();
+}
+/** Leaves the view. False when the person keeps the changes that are not saved. */
+function leaveSettings() {
+  if (!sv) return true;
+  if (sv.base && settingsChanged(sv.draft, sv.base) && !confirm("Discard the changes that are not saved?")) return false;
+  hideSettings();
+  return true;
+}
+function closeSettings() {
+  if (!leaveSettings()) return;
+  if (history.state?.settings) history.back(); // the entry that openSettings pushed
+  else history.replaceState(null, "", location.pathname + location.search + encodeHash(S));
+}
+addEventListener("beforeunload", (e) => { if (sv?.base && settingsChanged(sv.draft, sv.base)) e.preventDefault(); });
+
+function paintSettings(top = false) { paintSvTabs(); paintSvBody(top); paintSvBar(); }
+
+function paintSvTabs() {
+  const keys = SETTINGS_TABS.map((t) => t.key);
+  $("sv-tabs").replaceChildren(...SETTINGS_TABS.map((t) => {
+    const b = el("button", "", t.label), bad = sv.error?.tab === t.key;
+    b.type = "button"; b.id = `sv-tab-${t.key}`; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(sv.tab === t.key)); b.setAttribute("aria-controls", "sv-body"); b.tabIndex = sv.tab === t.key ? 0 : -1;
+    if (bad) { b.append(el("span", "n err", "!")); b.setAttribute("aria-label", `${t.label}, has a problem`); }
+    b.addEventListener("click", () => setSvTab(t.key));
+    b.addEventListener("keydown", (e) => {
+      const i = keys.indexOf(t.key), to = { ArrowRight: (i + 1) % keys.length, ArrowLeft: (i + keys.length - 1) % keys.length, Home: 0, End: keys.length - 1 }[e.key];
+      if (to !== undefined) { e.preventDefault(); setSvTab(keys[to]); }
+    });
+    return b;
+  }));
+}
+function setSvTab(k) { sv.tab = k; paintSvTabs(); paintSvBody(true); paintSvBar(); $(`sv-tab-${k}`).focus(); }
+
+const SV_TABS = { form: formTab, access: accessTab, privacy: privacyTab, diagnostics: diagnosticsTab, notify: notifyTab, widget: widgetTab };
+function paintSvBody(top = false, focusError = false) {
+  const wrap = el("div", "swrap");
+  wrap.append(...SV_TABS[sv.tab]());
+  $("sv-body").replaceChildren(wrap);
+  $("sv-body").setAttribute("aria-labelledby", `sv-tab-${sv.tab}`);
+  if (top) $("sv-body").scrollTop = 0;
+  placeSvError(focusError);
+}
+/** Draws the tab again after its shape changed (a field added, moved or removed), with the scroll kept; `then` runs on the new nodes. */
+function redraw(then) {
+  const y = $("sv-body").scrollTop;
+  paintSvBody(); $("sv-body").scrollTop = y; paintSvBar();
+  then?.();
+}
+
+function paintSvBar() {
+  if (!sv) return;
+  const dirty = !!sv.base && settingsChanged(sv.draft, sv.base), e = sv.error;
+  $("sv-status").className = `st small${e ? " error" : dirty ? " dirty" : ""}`;
+  const away = e?.hosted && e.tab && e.tab !== sv.tab ? SETTINGS_TABS.find((t) => t.key === e.tab)?.label : "";
+  $("sv-status").textContent = sv.busy ? "Saving…" : e ? (away ? `Not saved. Fix the marked field in ${away}.` : e.hosted ? "Not saved. Fix the marked field." : `Not saved. ${e.message}`) : dirty ? "Changes not saved" : "";
+  $("sv-save").disabled = !dirty || sv.busy; $("sv-discard").disabled = !dirty || sv.busy;
+}
+
+/* The server answers "path: reason". The control that the path names shows it; else the nearest card or section around it; else the bar at the bottom. */
+function showSvError(message) {
+  const { path, reason } = settingsError(message), tab = errorTab(path);
+  sv.error = { path, reason, tab, hosted: false, message: path ? `${path}: ${reason}` : reason };
+  if (tab) sv.tab = tab;
+  paintSvTabs(); paintSvBody(true, true); paintSvBar();
+}
+function placeSvError(focus) {
+  $("sv-err")?.remove();
+  const er = sv.error;
+  if (!er?.path) return;
+  const nodes = [...$("sv-body").querySelectorAll("[data-path]")];
+  const host = pathChain(er.path).map((p) => nodes.find((n) => n.dataset.path === p)).find(Boolean);
+  if (!er.tab || er.tab === sv.tab) er.hosted = !!host;
+  if (!host) return;
+  const p = el("p", "error small", host.dataset.path === er.path && host.dataset.label ? `${host.dataset.label} ${er.reason}.` : er.message);
+  p.id = "sv-err"; p.setAttribute("role", "alert");
+  host.append(p);
+  for (const c of host.querySelectorAll("input,select,textarea")) c.setAttribute("aria-invalid", "true");
+  if (focus) host.querySelector("input,select,textarea,button")?.focus();
+}
+/** A change inside the field that shows the error takes the error away. */
+function clearSvErrorAt(target) {
+  const err = $("sv-err");
+  if (!sv?.error || !err) return;
+  for (let w = target.closest?.("[data-path]"); w; w = w.parentElement?.closest("[data-path]")) {
+    if (!w.contains(err)) continue;
+    err.remove(); $("sv-body").querySelectorAll("[aria-invalid]").forEach((n) => n.removeAttribute("aria-invalid"));
+    sv.error = null; paintSvTabs();
+    return;
+  }
+}
+for (const ev of ["input", "change"]) $("sv-body").addEventListener(ev, (e) => { clearSvErrorAt(e.target); paintSvBar(); });
+
+async function saveSettings() {
+  const mine = sv;
+  if (!mine?.base || mine.busy || !settingsChanged(mine.draft, mine.base)) return;
+  const dup = duplicateString(mine.draft.widget.strings);
+  if (dup) { showSvError(`widget.strings.${dup}: is used twice`); return; }
+  mine.busy = true; paintSvBar();
+  try {
+    const doc = await send("PUT", `/api/projects/${encodeURIComponent(mine.slug)}/settings`, draftToDocument(mine.draft));
+    mine.base = settingsToDraft(doc); mine.draft = structuredClone(mine.base); mine.error = null; // the answer holds no secret: a field is { set }
+    toast("Settings saved.");
+    if (sv === mine) paintSettings();
+  } catch (e) {
+    if (e instanceof AuthError) return;
+    if (sv === mine) showSvError(why(e)); else toast(`Could not save the settings: ${why(e)}.`);
+  } finally { mine.busy = false; paintSvBar(); }
+}
+$("settings").addEventListener("submit", (e) => { e.preventDefault(); saveSettings(); });
+$("settings").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveSettings(); } });
+$("sv-back").addEventListener("click", closeSettings);
+$("sv-discard").addEventListener("click", () => { sv.draft = structuredClone(sv.base); sv.error = null; paintSettings(); toast("Changes discarded."); });
+
+/* --- controls: each one edits the draft in place, and the bar then shows whether the draft differs from the saved document --- */
+
+/** A label, a control and a hint. `path` is what the server says in an error about it, so the error can show here. */
+function ctlBox(label, control, { path = "", hint = "" } = {}) {
+  const box = el("div", "fld"), lab = el("label", "", label);
+  control.id = `svc-${++svSeq}`; lab.htmlFor = control.id;
+  if (path) { box.dataset.path = path; box.dataset.label = label; }
+  box.append(lab, control);
+  if (hint) { const h = el("span", "small muted tip", hint); h.id = `${control.id}-h`; control.setAttribute("aria-describedby", h.id); box.append(h); }
+  return box;
+}
+function textCtl(obj, key, { max = 0, area = false, ph = "", spell = false, onInput } = {}) {
+  const c = el(area ? "textarea" : "input");
+  if (!area) c.type = "text";
+  if (max) c.maxLength = max;
+  c.placeholder = ph; c.autocomplete = "off"; c.spellcheck = spell; c.value = obj[key] ?? "";
+  c.addEventListener("input", () => { obj[key] = c.value; onInput?.(c.value); });
+  return c;
+}
+function linesCtl(obj, key, ph = "") {
+  const c = el("textarea");
+  c.rows = 4; c.placeholder = ph; c.autocomplete = "off"; c.spellcheck = false; c.value = joinLines(obj[key]);
+  c.addEventListener("input", () => { obj[key] = splitLines(c.value); });
+  return c;
+}
+function countCtl(obj, key, nullable = false, ph = "") {
+  const c = el("input");
+  c.type = "text"; c.inputMode = "numeric"; c.autocomplete = "off"; c.placeholder = ph; c.value = obj[key] ?? "";
+  c.addEventListener("input", () => { obj[key] = countValue(c.value, nullable); });
+  return c;
+}
+/** A select over [value, label] pairs. `none` adds a first choice that stands for null. */
+function pickCtl(obj, key, options, { none = "", onChange } = {}) {
+  const c = el("select");
+  if (none) c.append(new Option(none, ""));
+  c.append(...options.map(([v, l]) => new Option(l, v)));
+  c.value = obj[key] ?? "";
+  c.addEventListener("change", () => { obj[key] = c.value === "" ? null : c.value; onChange?.(); });
+  return c;
+}
+function checkCtl(obj, key, text, name = "") {
+  const lab = el("label", "chk"), c = el("input");
+  c.type = "checkbox"; c.checked = !!obj[key];
+  if (name) c.setAttribute("aria-label", name);
+  c.addEventListener("change", () => { obj[key] = c.checked; });
+  lab.append(c, text);
+  return lab;
+}
+function checkBox(text, obj, key, { path = "", hint = "" } = {}) {
+  const box = el("div", "fld");
+  box.append(checkCtl(obj, key, text));
+  if (path) { box.dataset.path = path; box.dataset.label = text; }
+  if (hint) box.append(el("span", "small muted tip", hint));
+  return box;
+}
+const svIconBtn = (ic, label, click, cls = "ghost") => {
+  const b = el("button", `icon ${cls}`);
+  b.type = "button"; b.title = label; b.setAttribute("aria-label", label); b.append(icon(ic)); b.addEventListener("click", click);
+  return b;
+};
+const svCard = (title, hint, ...kids) => {
+  const c = el("section", "card");
+  if (title) { const h = el("div", "chd"); h.append(el("h3", "", title)); if (hint) h.append(el("p", "small muted", hint)); c.append(h); }
+  c.append(...kids);
+  return c;
+};
+const focusPath = (path) => [...$("sv-body").querySelectorAll("[data-path]")].find((n) => n.dataset.path === path)?.querySelector("input,select,textarea,button")?.focus();
+
+/** A secret: its state with Replace and Clear, or a box for a new value. A value that is saved never comes back into the page: `was` holds only { set }. */
+function secretCtl(label, obj, key, was, path, hint = "") {
+  const box = el("div", "fld"), row = el("div", "secv"), lab = el("span", "", label);
+  box.dataset.path = path; box.dataset.label = label;
+  row.setAttribute("role", "group"); row.setAttribute("aria-label", label);
+  let replacing = false;
+  const act = (name, text, click, cls = "") => { const b = btn(text, { cls, click }); b.dataset.a = name; return b; };
+  const paint = (focus) => {
+    const s = secretState(obj[key], was, replacing);
+    row.replaceChildren(el("span", `pill ${{ ok: "ready", wait: "doing", none: "done" }[s.tone]}`, s.text));
+    if (s.mode === "set") row.append(act("replace", "Replace", () => { replacing = true; paint("input"); }), act("clear", "Clear", () => { obj[key] = { set: false }; paint("keep"); paintSvBar(); }, "ghost"));
+    else if (s.mode === "cleared") row.append(act("keep", "Keep", () => { obj[key] = { set: true }; paint("replace"); paintSvBar(); }));
+    else {
+      const c = el("input");
+      c.type = "password"; c.autocomplete = "new-password"; c.spellcheck = false; c.maxLength = 2000; c.setAttribute("aria-label", `${label}, new value`);
+      c.placeholder = was?.set ? "New value" : "Paste the value"; c.value = typeof obj[key] === "string" ? obj[key] : "";
+      c.addEventListener("input", () => { obj[key] = c.value || (was?.set ? { set: true } : { set: false }); });
+      row.append(c);
+      if (was?.set) row.append(act("cancel", "Cancel", () => { replacing = false; obj[key] = { set: true }; paint("replace"); paintSvBar(); }, "ghost"));
+    }
+    if (focus) (row.querySelector(`[data-a="${focus}"]`) || row.querySelector("input"))?.focus();
+  };
+  paint();
+  box.append(lab, row);
+  if (hint) box.append(el("span", "small muted tip", hint));
+  return box;
+}
+
+/* --- the six tabs --- */
+
+const fieldName = (f) => (isBuiltIn(f) ? BUILT_IN_FIELDS[f.key] : f.label?.trim() || "New field");
+
+function formTab() {
+  const form = sv.draft.form, last = form.fields.length - 1;
+  const cards = form.fields.map((fd, i) => {
+    const built = isBuiltIn(fd), path = `form.fields[${i}]`, card = el("section", "card ff");
+    card.dataset.path = path;
+    const title = el("strong", "", fieldName(fd)), key = el("code", "", fd.key), t = el("div", "fft"), head = el("div", "ffh");
+    t.append(title, key);
+    const go = (dir) => { const b = svIconBtn(dir < 0 ? "up" : "down", `Move ${fieldName(fd)} ${dir < 0 ? "up" : "down"}`, () => moveField(i, dir)); b.disabled = dir < 0 ? i === 0 : i === last; b.dataset.dir = String(dir); return b; };
+    head.append(t, go(-1), go(1));
+    if (!built) head.append(svIconBtn("trash", `Remove ${fieldName(fd)}`, () => { form.fields = form.fields.filter((_, n) => n !== i); redraw(() => $("sv-body").querySelector(".fadd button")?.focus()); }, "ghost del"));
+    const grid = el("div", "sgrid");
+    grid.append(
+      ctlBox("Label", textCtl(fd, "label", { max: 60, spell: true, ph: built ? "The widget's own label" : "What the reporter sees", onInput: () => { title.textContent = fieldName(fd); } }), { path: `${path}.label` }),
+      ctlBox("Mode", pickCtl(fd, "mode", FIELD_MODES), { path: `${path}.mode` }),
+      ctlBox("Source", pickCtl(fd, "source", FIELD_SOURCES), { path: `${path}.source` }),
+    );
+    if (!built) grid.append(
+      ctlBox("Key", textCtl(fd, "key", { max: 32, onInput: (v) => { key.textContent = v; } }), { path: `${path}.key`, hint: "Letters, digits and _, starting with a letter." }),
+      ctlBox("Type", pickCtl(fd, "type", FIELD_TYPES, { onChange: () => redraw(() => focusPath(`${path}.type`)) }), { path: `${path}.type` }),
+    );
+    card.append(head, grid);
+    if (fd.type === "select") card.append(ctlBox("Choices", linesCtl(fd, "choices"), { path: `${path}.choices`, hint: "One choice to a line, from 1 to 20." }));
+    return card;
+  });
+  const n = customCount(form.fields), add = btn("Add field", { ic: "plus", click: () => {
+    form.fields = addCustomField(form.fields);
+    redraw(() => { const c = [...$("sv-body").querySelectorAll(".ff")].at(-1); c.querySelector("input")?.focus(); c.scrollIntoView({ block: "nearest" }); });
+  } });
+  add.disabled = n >= MAX_CUSTOM_FIELDS;
+  const foot = el("div", "fadd"); foot.append(add, el("span", "small muted", `${n} of ${MAX_CUSTOM_FIELDS} custom fields`));
+  return [el("p", "small muted", "The form asks for these fields, in this order. Mode says if a field is shown or needed. Source says who gives the value: the host page, the reporter, or the page first."), ...cards, foot];
+}
+function moveField(i, dir) {
+  const form = sv.draft.form, j = i + dir, name = fieldName(form.fields[i]);
+  form.fields = moveItem(form.fields, i, dir);
+  $("announce").textContent = `${name} moved to position ${j + 1} of ${form.fields.length}`;
+  redraw(() => { const c = $("sv-body").querySelectorAll(".ff")[j]; (c?.querySelector(`[data-dir="${dir}"]:not(:disabled)`) || c?.querySelector("[data-dir]:not(:disabled)"))?.focus(); });
+}
+
+function accessTab() {
+  const a = sv.draft.access, r = a.rateLimits, rates = el("div", "sgrid");
+  rates.append(
+    ctlBox("Per device", countCtl(r, "perDeviceHour", true, "Server limit"), { path: "access.rateLimits.perDeviceHour" }),
+    ctlBox("Per IP address", countCtl(r, "perIpHour", true, "Server limit"), { path: "access.rateLimits.perIpHour" }),
+    ctlBox("Per mailbox", countCtl(r, "perMailboxHour", true, "Server limit"), { path: "access.rateLimits.perMailboxHour" }),
+  );
+  const limits = svCard("Rate limits", "Letters per hour, from 1 to 1000000. Leave a box empty to use the limit of the server. A mailbox cannot go above the limit of the server.", rates);
+  limits.dataset.path = "access.rateLimits";
+  return [
+    svCard("Websites", "", ctlBox("Allowed websites", linesCtl(a, "allowedOrigins", "https://shop.example.com\nhttps://*.example.com\nhttp://localhost:*"), { path: "access.allowedOrigins", hint: "One origin to a line, at most 20. Leave it empty to let any website send with this key." })),
+    svCard("Reporters", "", checkBox("Allow letters from reporters who are not identified", a, "allowAnonymous", { path: "access.allowAnonymous", hint: "Off: a letter must carry a value from the identify call of the host page." })),
+    limits,
+  ];
+}
+
+function privacyTab() {
+  const p = sv.draft.privacy, days = el("div", "sgrid");
+  days.append(
+    ctlBox("Images", countCtl(p, "imageRetentionDays"), { path: "privacy.imageRetentionDays", hint: "Days before Postbox deletes the images of a letter. From 1 to 365." }),
+    ctlBox("Closed letters", countCtl(p, "closedLetterRetentionDays"), { path: "privacy.closedLetterRetentionDays", hint: "Days before Postbox deletes a closed letter. From 30 to 730." }),
+  );
+  return [
+    svCard("Screenshot masking", "Postbox always masks password fields, card fields and everything inside data-postbox-mask. No setting turns that off.",
+      ctlBox("More selectors to mask", linesCtl(p, "maskSelectors", ".price\n#iban"), { path: "privacy.maskSelectors", hint: "CSS selectors, one to a line, at most 20." })),
+    svCard("Retention", "", days),
+    svCard("Notice", "", ctlBox("Text for the reporter", textCtl(p, "notice", { area: true, max: 1000, spell: true }), { path: "privacy.notice", hint: "Tells the reporter what goes with the letter. Leave it empty to show no notice." })),
+  ];
+}
+
+function diagnosticsTab() {
+  const one = (key, title, hint) => {
+    const d = sv.draft.diagnostics[key], c = svCard(title, hint, checkBox("Capture", d, "enabled", { path: `diagnostics.${key}.enabled` }), ctlBox("Most entries", countCtl(d, "max"), { path: `diagnostics.${key}.max`, hint: "From 0 to 50." }));
+    c.dataset.path = `diagnostics.${key}`;
+    return c;
+  };
+  return [
+    one("console", "Console", "The errors and warnings that the page wrote to its console."),
+    one("network", "Network", "The requests that failed: method, path, status, duration and request id. Postbox never sends bodies, headers or cookies."),
+  ];
+}
+
+function notifyTab() {
+  const n = sv.draft.notify;
+  const cards = n.channels.map((c, i) => {
+    const def = CHANNELS[c.type], path = `notify.channels[${i}]`, was = savedChannel(sv.base, c), card = el("section", "card"), head = el("div", "ffh"), t = el("div", "fft");
+    card.dataset.path = path;
+    t.append(el("strong", "", def.label), el("code", "", c.id));
+    if (!was) t.append(el("span", "ltag", "New"));
+    head.append(t, checkCtl(c, "enabled", "On", `${def.label} channel ${c.id} is on`), svIconBtn("trash", `Remove the ${def.label} channel ${c.id}`, () => { n.channels = n.channels.filter((_, k) => k !== i); redraw(() => $("sv-body").querySelector(".fadd button")?.focus()); }, "ghost del"));
+    card.append(head);
+    const grid = el("div", "sgrid");
+    if (!was) grid.append(ctlBox("Id", textCtl(c, "id", { max: 32, onInput: (v) => { t.querySelector("code").textContent = v; } }), { path: `${path}.id`, hint: "Letters a-z, digits and -." }));
+    for (const f of def.fields) {
+      const hint = HINTS[`${c.type}.${f.key}`] || "";
+      grid.append(f.secret ? secretCtl(f.label, c, f.key, was?.[f.key], `${path}.${f.key}`, hint) : ctlBox(f.label, textCtl(c, f.key, { max: 2000, ph: "https://" }), { path: `${path}.${f.key}`, hint }));
+    }
+    card.append(grid);
+    return card;
+  });
+  const add = menuButton(btn("Add channel", { ic: "plus" }), () => Object.entries(CHANNELS).map(([type, d]) => ({ label: d.label, click: () => {
+    n.channels = addChannel(n.channels, type);
+    redraw(() => { const c = [...$("sv-body").querySelectorAll(".ff")].at(-1); c?.querySelector("input:not([type=checkbox])")?.focus(); c?.scrollIntoView({ block: "nearest" }); });
+  } })));
+  add.disabled = n.channels.length >= MAX_CHANNELS;
+  const foot = el("div", "fadd"); foot.append(add, el("span", "small muted", `${n.channels.length} of ${MAX_CHANNELS} channels`));
+  return [
+    svCard("Messages", "", ctlBox("Quiet spell", countCtl(n, "quietMinutes"), { path: "notify.quietMinutes", hint: "Minutes. After a message, the mailbox sends the next one only when this time has passed, and a burst of letters gives one message with the unread count. From 0 to 1440." })),
+    el("p", "small muted", "Postbox sends a message to each channel that is on. A mailbox with no channel uses the Telegram bot of the server, when the server has one. The server seals each secret and never shows it again."),
+    ...cards, foot,
+  ];
+}
+const HINTS = {
+  "telegram.botToken": "The token of your bot, from BotFather.",
+  "telegram.chatId": "The chat that gets the messages.",
+  "slack.webhookUrl": "An incoming webhook of your Slack workspace. It must be an https URL.",
+  "webhook.url": "Postbox sends a JSON letter.created event to this https URL.",
+  "webhook.secret": "Optional. With a secret, each message has a HMAC-SHA256 signature in the Postbox-Signature header.",
+};
+
+function widgetTab() {
+  const w = sv.draft.widget, l = w.launcher, rows = w.strings, grid = el("div", "sgrid");
+  grid.append(
+    ctlBox("Position", pickCtl(l, "position", POSITIONS, { none: "Default" }), { path: "widget.launcher.position", hint: "Default: the right side, and the tester can drag it." }),
+    ctlBox("Label", textCtl(l, "label", { max: 40, spell: true, ph: "The widget's own text" }), { path: "widget.launcher.label" }),
+    ctlBox("Background color", textCtl(l, "background", { max: 7, ph: "#1a2b3c" }), { path: "widget.launcher.background", hint: "Like #fff or #1a2b3c. Empty: the widget's own color." }),
+    ctlBox("Text color", textCtl(l, "text", { max: 7, ph: "#ffffff" }), { path: "widget.launcher.text" }),
+  );
+  const button = svCard("Button", "", grid, checkBox("Hide the button", l, "hidden", { path: "widget.launcher.hidden", hint: "The host page then opens the form with its own button." }));
+  button.dataset.path = "widget.launcher";
+  const list = el("div", "srows");
+  rows.forEach((r, i) => {
+    const row = el("div", "srow"), k = textCtl(r, "key", { max: 64, ph: "panel.title" }), v = textCtl(r, "value", { area: true, max: 500, spell: true, ph: "Text" });
+    row.dataset.path = `widget.strings.${r.key}`; row.dataset.label = "This text";
+    k.setAttribute("aria-label", `Text ${i + 1}, key`); v.setAttribute("aria-label", `Text ${i + 1}, value`);
+    row.append(k, v, svIconBtn("trash", `Remove text ${i + 1}`, () => { rows.splice(i, 1); redraw(() => $("sv-body").querySelector(".fadd button")?.focus()); }, "ghost del"));
+    list.append(row);
+  });
+  const add = btn("Add text", { ic: "plus", click: () => { rows.push({ key: "", value: "" }); redraw(() => { const r = [...$("sv-body").querySelectorAll(".srow")].at(-1); r?.querySelector("input")?.focus(); r?.scrollIntoView({ block: "nearest" }); }); } });
+  add.disabled = rows.length >= MAX_STRINGS;
+  const foot = el("div", "fadd"); foot.append(add, el("span", "small muted", `${rows.length} of ${MAX_STRINGS} texts`));
+  const texts = svCard("Texts", "The words of the form, for a translation. A key has 1 to 64 letters, digits, underscores and dots. A value has 1 to 500 characters. Delete a row to use the widget's own text.", list, foot);
+  return [button, texts];
+}
+
 /* ---------- boot ---------- */
 
 async function start() {
@@ -1420,8 +1837,9 @@ async function start() {
   const wantTriage = S.triage;
   S.triage = false; setMode();
   renderFilters(); showLetter(); syncChrome();
+  if (settingsRoute(location.hash)) openSettings(settingsRoute(location.hash), false);
   knownCounts = knownProjects = false;
-  const names = loadProjects().then(() => items.length && renderList()).catch((e) => { if (!(e instanceof AuthError)) toast(`Could not load the mailboxes (${why(e)}).`); });
+  const names = loadProjects().then(() => { if (sv) $("sv-title").textContent = svTitle(); return items.length && renderList(); }).catch((e) => { if (!(e instanceof AuthError)) toast(`Could not load the mailboxes (${why(e)}).`); });
   if (wantTriage) { tri = { total: 0, done: 0, pending: false }; }
   await Promise.all([names, loadList()]);
   if (!items.length) renderList(); // the empty state can offer the snippet once the mailboxes are known
@@ -1437,7 +1855,7 @@ $("login-form").addEventListener("submit", (e) => {
   start();
 });
 $("signout").addEventListener("click", () => signOut());
-$("brand").addEventListener("click", (e) => { e.preventDefault(); if (S.triage) exitTriage(); setFilter({ ...DEFAULT_STATE }); $("q").value = ""; });
+$("brand").addEventListener("click", (e) => { e.preventDefault(); if (!leaveSettings()) return; if (S.triage) exitTriage(); setFilter({ ...DEFAULT_STATE }); $("q").value = ""; });
 let qTimer = 0;
 $("q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => setFilter({ q: e.target.value.trim() }), 280); });
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(qTimer); setFilter({ q: e.target.value.trim() }); e.target.blur(); } });
@@ -1446,6 +1864,7 @@ $("group").addEventListener("click", () => { S.group = !S.group; commit(); rende
 $("pick-all").addEventListener("change", (e) => { if (e.target.checked) items.forEach((i) => picked.add(i.id)); else picked.clear(); renderList(); });
 $("more").addEventListener("click", () => loadList(true));
 $("help").addEventListener("click", () => $("keys").showModal());
+$("settings-btn").addEventListener("click", chooseSettings);
 $("keys-close").addEventListener("click", () => $("keys").close());
 $("new-btn").addEventListener("click", newLetter);
 $("triage-btn").addEventListener("click", () => startTriage());
@@ -1457,6 +1876,7 @@ window.addEventListener("pagehide", saveDraft);
 paintTheme();
 for (const k of document.querySelectorAll(".mod")) k.textContent = mac ? "Cmd" : "Ctrl";
 $("n-save").title = `Add letter (${mac ? "Cmd" : "Ctrl"}+Enter)`;
+$("sv-save").title = `Save settings (${mac ? "Cmd" : "Ctrl"}+Enter)`;
 
 /* ---------- sign in on a phone: a one-time code as a QR code ---------- */
 

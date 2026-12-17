@@ -469,4 +469,48 @@ dialog::backdrop{background:var(--ov)}
 .v-side p{margin:0;overflow-wrap:anywhere}
 @media(max-width:899px){#viewer[open]{grid-template-columns:minmax(0,1fr)}.v-stage{inset:60px 8px 48px}.v-side{position:absolute;inset:auto 0 0 0;max-height:46dvh;border-left:0;border-top:1px solid var(--bd);z-index:3}#viewer.no-side .v-side{display:none}.v-bar{max-width:calc(100vw - 16px)}.v-bar span{display:none}}
 
+/* settings view: the letter's header and tabs, cards on the sunk background, and a bar with Save at the bottom */
+body.settings .shell,body.settings #tbar,body.settings #triage-btn,body.settings #new-btn{display:none}
+#settings{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+#settings .sh1 .back{display:inline-flex}
+#settings .sh1 h2{flex:1}
+#sv-title:focus{outline:0}
+#sv-tabs{overflow-x:auto;scrollbar-width:none}
+#sv-tabs::-webkit-scrollbar{display:none}
+#sv-tabs button{flex:none}
+.sbody{background:var(--sunk)}
+.swrap{max-width:720px;display:grid;gap:16px;align-content:start}
+.swrap>p{margin:0}
+.card{display:grid;gap:12px;padding:16px 20px;background:var(--bg);border:1px solid var(--bd);border-radius:var(--r3)}
+.card h3{margin:0;font:600 14px/20px system-ui}
+.card p{margin:0}
+.chd{display:grid;gap:2px}
+.card .fld{margin:0}
+.card .fld input:not([type=checkbox]),.card .fld select{width:100%}
+.fld .tip,.fld .error{font-weight:400}
+.fld [aria-invalid=true]{border-color:var(--dnbd)}
+.sgrid{display:grid;gap:12px 16px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.chk{display:flex;align-items:center;gap:8px;min-height:32px;font-weight:400;cursor:pointer}
+.ff{padding:12px 16px}
+.ffh{display:flex;align-items:center;gap:4px;min-width:0}
+.fft{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
+.fft strong{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fft code{font:12px/16px var(--mono);color:var(--mu);white-space:nowrap}
+.ffh .chk{margin-right:4px}
+.fadd{display:flex;align-items:center;gap:12px}
+.secv{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:32px}
+.secv input{flex:1 1 200px;min-width:0;width:auto}
+.srows{display:grid;gap:8px}
+.srow{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr) auto;gap:8px;align-items:start}
+.srow textarea{min-height:32px;height:32px;padding:5px 12px;resize:vertical}
+.srow .error{grid-column:1/-1}
+@media(max-width:699px){.srow{grid-template-columns:minmax(0,1fr) auto}.srow>button{grid-column:2;grid-row:1}.srow textarea{grid-column:1/-1}}
+.sbar{flex:none;display:flex;align-items:center;gap:8px;padding:12px max(32px,calc(100% - 752px)) max(12px,env(safe-area-inset-bottom)) 32px;background:var(--bg);border-top:1px solid var(--bd)}
+.sbar button{min-height:36px}
+.sbar .st{flex:1;min-width:0;margin:0;color:var(--mu)}
+.sbar .st.dirty{color:var(--tx)}
+.sbar .st.error{color:var(--dnt)}
+@media(max-width:699px){.sbar{padding-left:16px;padding-right:16px}.card{padding:16px}.ff{padding:12px}}
+@media(pointer:coarse){.sbar button{min-height:44px}.chk{min-height:44px}}
+
 @media(prefers-reduced-motion:reduce){.skel i,.skel b,.skeleton-detail i{animation:none}*{scroll-behavior:auto!important;transition:none!important}}
