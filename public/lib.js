@@ -181,7 +181,7 @@ export const stateQuery = (s, extra = {}) => listQuery({ ...s, status: viewStatu
 
 /** One key press to an action name; `pendingG` is the "g then i" chord state. Pure so it can be tested. */
 export function shortcutAction(key, pendingG = false) {
-  if (pendingG) return { action: key === "i" ? "allMail" : null, pendingG: false };
+  if (pendingG) return { action: key === "i" ? "allMail" : key === "s" ? "settings" : null, pendingG: false };
   if (key === "g") return { action: null, pendingG: true };
   const simple = { j: "next", k: "prev", Enter: "open", r: "ready", f: "readyFacts", w: "wont", d: "dup", l: "label", s: "skip", u: "unread", e: "done", z: "undo",
     x: "select", t: "triage", n: "new", "/": "search", "?": "help", " ": "viewer", "#": "delete", Delete: "delete" };
@@ -512,3 +512,127 @@ export function briefLines(text) {
     return { text: t, head: /^#{1,2} /.test(t) };
   });
 }
+
+/* ---------- mailbox settings: the Settings view edits a draft of the document (docs/settings.md); the server stays the one that checks it ---------- */
+
+export const SETTINGS_TABS = [{ key: "form", label: "Form" }, { key: "access", label: "Access" }, { key: "privacy", label: "Privacy" }, { key: "diagnostics", label: "Diagnostics" }, { key: "notify", label: "Notify" }, { key: "widget", label: "Widget" }];
+export const MAX_CUSTOM_FIELDS = 10;
+export const MAX_CHANNELS = 5;
+export const MAX_STRINGS = 100;
+/** The built-in form fields, with the name the Form tab shows. Their type is fixed. */
+export const BUILT_IN_FIELDS = { name: "Name", email: "Email", phone: "Phone", organization: "Organization", role: "Role", userId: "User id", environment: "Environment", appVersion: "App version", screen: "Screen" };
+export const FIELD_MODES = [["hidden", "Hidden"], ["optional", "Optional"], ["required", "Required"]];
+export const FIELD_SOURCES = [["auto", "Auto, from the page"], ["ask", "Ask the reporter"], ["auto-or-ask", "Auto, else ask"]];
+export const FIELD_TYPES = [["text", "Text"], ["email", "Email"], ["phone", "Phone"], ["textarea", "Long text"], ["select", "Choice list"]];
+export const POSITIONS = [["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"], ["top-right", "Top right"], ["top-left", "Top left"]];
+/** The channel types and their fields; `secret` fields are write-only. The server (lib/settings.ts) is the authority. */
+export const CHANNELS = {
+  telegram: { label: "Telegram", fields: [{ key: "botToken", label: "Bot token", secret: true }, { key: "chatId", label: "Chat id", secret: true }] },
+  slack: { label: "Slack", fields: [{ key: "webhookUrl", label: "Incoming webhook URL", secret: true }] },
+  webhook: { label: "Webhook", fields: [{ key: "url", label: "URL" }, { key: "secret", label: "Signing secret", secret: true }] },
+};
+
+/** The working copy of a document. The widget texts become a list of {key, value} rows, so a key can be renamed while it is edited. */
+export function settingsToDraft(doc) {
+  const draft = structuredClone(doc);
+  draft.widget.strings = Object.entries(draft.widget.strings || {}).map(([key, value]) => ({ key, value }));
+  return draft;
+}
+
+const blank = (v) => (typeof v === "string" && v.trim() === "" ? null : v);
+
+/** The document to send. An empty text is null, and a choice list that is no longer a select is dropped (the server refuses it). */
+export function draftToDocument(draft) {
+  const doc = structuredClone(draft);
+  doc.form.fields = doc.form.fields.map(({ choices, label, ...f }) => ({ ...f, label: blank(label), ...(f.type === "select" ? { choices: choices || [] } : {}) }));
+  doc.privacy.notice = blank(doc.privacy.notice);
+  for (const k of ["position", "label", "background", "text"]) doc.widget.launcher[k] = blank(doc.widget.launcher[k]);
+  doc.notify.channels = doc.notify.channels.map((c) => (c.type === "webhook" ? { ...c, url: blank(c.url) } : c));
+  doc.widget.strings = Object.fromEntries(doc.widget.strings.map((r) => [r.key, r.value]));
+  return doc;
+}
+
+/** Does the draft differ from the saved one? */
+export const settingsChanged = (draft, base) => JSON.stringify(draftToDocument(draft)) !== JSON.stringify(draftToDocument(base));
+
+/** The first widget text key that two rows share, or "" (the object of the document would keep only one). */
+export const duplicateString = (rows) => rows.find((r, i) => rows.findIndex((x) => x.key === r.key) !== i)?.key ?? "";
+
+/** A list typed one item to a line (origins, selectors, choices): trimmed, with empty lines dropped. */
+export const splitLines = (text) => String(text).split("\n").map((l) => l.trim()).filter(Boolean);
+export const joinLines = (list) => (list || []).join("\n");
+
+/** A number box: a whole number as a number, empty as null (only when `nullable`), anything else as it is typed, so the server says what is wrong. */
+export function countValue(text, nullable = false) {
+  const t = String(text).trim();
+  if (!t) return nullable ? null : "";
+  return /^\d+$/.test(t) ? Number(t) : t;
+}
+
+export const isBuiltIn = (field) => Object.hasOwn(BUILT_IN_FIELDS, field.key);
+export const customCount = (fields) => fields.filter((f) => !isBuiltIn(f)).length;
+
+/** The list with the item at `i` moved by `dir` (-1 up, 1 down); the same list at the ends. */
+export function moveItem(list, i, dir) {
+  const j = i + dir;
+  if (i < 0 || i >= list.length || j < 0 || j >= list.length) return list;
+  const out = [...list];
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+/** A custom field at the end, with a key that no field has. The same list when there are 10 custom fields already. */
+export function addCustomField(fields) {
+  if (customCount(fields) >= MAX_CUSTOM_FIELDS) return fields;
+  let n = 1;
+  while (fields.some((f) => f.key === `field${n}`)) n++;
+  return [...fields, { key: `field${n}`, label: "", type: "text", mode: "optional", source: "ask" }];
+}
+
+/** A channel of `type` at the end, with an id that no channel has. Its secrets are not set. */
+export function addChannel(channels, type) {
+  if (channels.length >= MAX_CHANNELS || !CHANNELS[type]) return channels;
+  let id = type, n = 1;
+  while (channels.some((c) => c.id === id)) id = `${type}-${++n}`;
+  const fields = Object.fromEntries(CHANNELS[type].fields.map((f) => [f.key, f.secret ? { set: false } : null]));
+  return [...channels, { id, type, enabled: true, ...fields }];
+}
+
+/** The channel as the mailbox has it now: the server keeps a secret by the id and the type of the channel. */
+export const savedChannel = (base, channel) => base.notify.channels.find((c) => c.id === channel.id && c.type === channel.type);
+
+/**
+ * What a secret field shows and which control it has. `now` is the draft value ({set} or a new text), `was` the value the mailbox has now,
+ * `replacing` a Replace that the person started. Mode "set": Set, with Replace and Clear. "cleared": Will be cleared, with Keep. "input": a box for a new value.
+ * `tone` colors the label: ok, wait (a change that a save makes) or none.
+ */
+export function secretState(now, was, replacing = false) {
+  const wasSet = was?.set === true;
+  if (typeof now === "string") return { mode: "input", text: wasSet ? "Will be replaced" : "Will be set", tone: "wait" };
+  if (replacing) return { mode: "input", text: "Replacing", tone: "wait" };
+  if (now?.set === true) return { mode: "set", text: "Set", tone: "ok" };
+  return wasSet ? { mode: "cleared", text: "Will be cleared", tone: "wait" } : { mode: "input", text: "Not set", tone: "none" };
+}
+
+/** Splits the server's "path: reason" error. A message with no path (SETTINGS_KEY is not set, a network error) has the path "". */
+export function settingsError(message) {
+  const m = /^((?:settings|version|form|access|privacy|diagnostics|notify|widget)(?:[.[][\w.[\]-]*)?): ([\s\S]+)$/.exec(String(message));
+  return m ? { path: m[1], reason: m[2] } : { path: "", reason: String(message) };
+}
+/** The path and then each parent of it, most specific first: form.fields[3].choices[2], form.fields[3].choices, form.fields[3], form.fields, form. */
+export function pathChain(path) {
+  const out = [];
+  for (let p = String(path || ""); p; ) {
+    out.push(p);
+    const up = p.replace(/(\.[^.[\]]+|\[[^\]]*\])$/, "");
+    if (up === p) break;
+    p = up;
+  }
+  return out;
+}
+/** The tab that holds a path ("" for version or a path that is not in a section). */
+export const errorTab = (path) => SETTINGS_TABS.find((t) => t.key === String(path).split(/[.[]/)[0])?.key ?? "";
+
+/** The page of a mailbox's settings in the URL hash, and its slug back out of it ("" for any other hash). */
+export const settingsHash = (slug) => `#/settings/${slug}`;
+export const settingsRoute = (hash) => /^#\/settings\/([a-z0-9][a-z0-9-]{0,39})$/.exec(hash || "")?.[1] ?? "";

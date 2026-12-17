@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_SETTINGS, redactSettings, validateSettings, type Settings } from "../lib/settings.ts";
 import { appendItems, brief, briefMany, fenced, line, cleanToken, decodeHash, DEFAULT_STATE, encodeHash, firstLine, fitScale, groupByScreen, inView, knownLabels, labelError, listQuery, migrateToken, moreBadge, nextAfter, normalizeLabel,
   progress, widgetSnippet, relativeTime, resizeDims, searchId, shortcutAction, splitTitle, stateQuery, stuckDays, summary, wideShot, contextRows, STATUS_LABEL, STATUS_VIEWS, stepId, thumbPath, undoGroups, undoStack, viewCount, viewStatus, zoomAt, clampView,
-  fmtTime, rowTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines, COUNTERS } from "../public/lib.js";
+  fmtTime, rowTime, threadItems, closedText, agentCounts, agentSummary, deviceRows, markDetail, briefLines, COUNTERS,
+  settingsToDraft, draftToDocument, settingsChanged, duplicateString, splitLines, joinLines, countValue, moveItem, addCustomField, addChannel, savedChannel, customCount,
+  secretState, settingsError, pathChain, errorTab, settingsHash, settingsRoute, BUILT_IN_FIELDS } from "../public/lib.js";
 
 const item = { id: 7, project: "demo", kind: "bug", status: "new", text: "Crash on save", note: null, screen: "Home", app_version: "1.2", build: "34", platform: "ios", device: null, os: "18", url: "", created_at: "2026-10-16T10:00:00Z", attachment_count: 3, has_thumb: true, priority: null, labels: [] as string[] };
 
@@ -393,5 +396,170 @@ describe("agent data", () => {
     expect(lines.map((l) => l.text).join("\n")).toBe(text);
     expect(lines.filter((l) => l.head).map((l) => l.text)).toEqual(["# Feedback #7", "## Decision for the agent", "## Text"]);
     expect(lines.find((l) => l.text === "## Decision for the agent" && !l.head)).toBeTruthy(); // the tester's copy, inside the fence
+  });
+});
+
+describe("settings view", () => {
+  // What GET /api/projects/:slug/settings answers: the stored document, every secret as { set }.
+  const stored: Settings = { ...structuredClone(DEFAULT_SETTINGS), notify: { quietMinutes: 10, channels: [{ id: "ops", type: "slack", enabled: true, webhookUrl: { enc: "A".repeat(24) } }] } };
+  const served = () => redactSettings(stored) as any;
+  const ok = (doc: unknown) => { const r = validateSettings(doc, stored); if ("error" in r) throw new Error(r.error); return r.ok; };
+  const err = (doc: unknown) => { const r = validateSettings(doc, stored); return "error" in r ? r.error : "accepted"; };
+
+  it("turns a document into a draft and back to the same document, and the server accepts what comes back", () => {
+    const doc = { ...served(), widget: { ...served().widget, strings: { "panel.title": "Send feedback", "panel.send": "Send" } } };
+    const draft = settingsToDraft(doc);
+    expect(draft.widget.strings).toEqual([{ key: "panel.title", value: "Send feedback" }, { key: "panel.send", value: "Send" }]);
+    expect(draftToDocument(draft)).toEqual(doc);
+    expect(doc.widget.strings).toEqual({ "panel.title": "Send feedback", "panel.send": "Send" }); // the document itself is not changed
+    expect((ok(draftToDocument(draft)).notify.channels[0] as { webhookUrl: unknown }).webhookUrl).toEqual({ enc: "A".repeat(24) }); // { set: true } keeps the stored secret
+  });
+
+  it("sends an empty text as null, and drops the choices of a field that is no longer a select", () => {
+    const draft = settingsToDraft(served());
+    draft.form.fields[0].label = "  ";
+    draft.privacy.notice = "";
+    draft.widget.launcher.label = "";
+    draft.form.fields.push({ key: "plan", label: "Plan", type: "text", choices: ["free", "pro"], mode: "optional", source: "ask" });
+    draft.form.fields.push({ key: "tier", label: "Tier", type: "select", mode: "optional", source: "ask" });
+    const doc = draftToDocument(draft);
+    expect([doc.form.fields[0].label, doc.privacy.notice, doc.widget.launcher.label]).toEqual([null, null, null]);
+    expect(doc.form.fields[9]).not.toHaveProperty("choices");
+    expect(doc.form.fields[10].choices).toEqual([]); // the server then says "choices is required for a select field"
+    expect(err(doc)).toBe("form.fields[10].choices: is required for a select field");
+    draft.form.fields[10].choices = ["a", "b"];
+    expect(ok(draftToDocument(draft)).form.fields[10].choices).toEqual(["a", "b"]);
+  });
+
+  it("tells a change from no change, also when an empty text stands for null", () => {
+    const base = settingsToDraft(served()), draft = structuredClone(base);
+    expect(settingsChanged(draft, base)).toBe(false);
+    draft.form.fields[0].label = "";
+    draft.privacy.notice = " ";
+    expect(settingsChanged(draft, base)).toBe(false);
+    draft.privacy.imageRetentionDays = 30;
+    expect(settingsChanged(draft, base)).toBe(true);
+    draft.privacy.imageRetentionDays = 90;
+    draft.notify.channels[0].webhookUrl = "https://hooks.example.com/services/test";
+    expect(settingsChanged(draft, base)).toBe(true);
+    draft.notify.channels[0].webhookUrl = { set: true };
+    expect(settingsChanged(draft, base)).toBe(false);
+  });
+
+  it("finds a widget text key that two rows share", () => {
+    expect(duplicateString([{ key: "a", value: "1" }, { key: "b", value: "2" }])).toBe("");
+    expect(duplicateString([{ key: "a", value: "1" }, { key: "b", value: "2" }, { key: "a", value: "3" }])).toBe("a");
+  });
+
+  it("reads a list typed one item to a line, and a number box", () => {
+    expect(splitLines(" https://a.example.com \n\n  http://localhost:*\n")).toEqual(["https://a.example.com", "http://localhost:*"]);
+    expect(splitLines("")).toEqual([]);
+    expect(joinLines(["a", "b"])).toBe("a\nb");
+    expect(joinLines(undefined)).toBe("");
+    expect([countValue("30"), countValue(" 7 "), countValue("0"), countValue("")]).toEqual([30, 7, 0, ""]);
+    expect([countValue("", true), countValue("12", true), countValue("1.5"), countValue("-3"), countValue("ten")]).toEqual([null, 12, "1.5", "-3", "ten"]); // the server says what is wrong
+    expect(err({ ...served(), privacy: { ...served().privacy, imageRetentionDays: countValue("1.5") } })).toBe("privacy.imageRetentionDays: must be a whole number from 1 to 365");
+  });
+
+  it("moves a field up or down, and stops at the ends", () => {
+    const fields = settingsToDraft(served()).form.fields;
+    const keys = (l: { key: string }[]) => l.map((f) => f.key).slice(0, 3);
+    expect(keys(moveItem(fields, 1, -1))).toEqual(["email", "name", "phone"]);
+    expect(keys(moveItem(fields, 1, 1))).toEqual(["name", "phone", "email"]);
+    expect(moveItem(fields, 0, -1)).toBe(fields);
+    expect(moveItem(fields, fields.length - 1, 1)).toBe(fields);
+    expect((fields as { key: string }[]).map((f) => f.key)[1]).toBe("email"); // the list itself is not changed
+  });
+
+  it("adds a custom field with a free key, up to 10, and the server accepts it once it has a label", () => {
+    let fields: any[] = settingsToDraft(served()).form.fields;
+    expect(customCount(fields)).toBe(0);
+    fields = addCustomField(fields);
+    fields = addCustomField(fields);
+    expect(fields.slice(-2).map((f) => f.key)).toEqual(["field1", "field2"]);
+    fields[fields.length - 2].label = "Order number";
+    fields[fields.length - 1].label = "Plan";
+    expect(ok({ ...served(), form: { fields } }).form.fields.slice(-2).map((f: { key: string }) => f.key)).toEqual(["field1", "field2"]);
+    expect(err({ ...served(), form: { fields: addCustomField(settingsToDraft(served()).form.fields) } })).toMatch(/^form\.fields\[9\]\.label: is required/);
+    for (let i = 0; i < 12; i++) fields = addCustomField(fields);
+    expect(customCount(fields)).toBe(10);
+    expect(Object.keys(BUILT_IN_FIELDS).every((k) => fields.some((f: { key: string }) => f.key === k))).toBe(true);
+  });
+
+  it("adds a channel with a free id, up to 5, with every secret not set", () => {
+    let channels: any[] = [];
+    channels = addChannel(channels, "telegram");
+    channels = addChannel(channels, "slack");
+    channels = addChannel(channels, "slack");
+    channels = addChannel(channels, "webhook");
+    expect(channels.map((c) => c.id)).toEqual(["telegram", "slack", "slack-2", "webhook"]);
+    expect(channels[0]).toEqual({ id: "telegram", type: "telegram", enabled: true, botToken: { set: false }, chatId: { set: false } });
+    expect(channels[3]).toEqual({ id: "webhook", type: "webhook", enabled: true, url: null, secret: { set: false } });
+    channels = addChannel(channels, "slack");
+    expect(addChannel(channels, "slack")).toBe(channels);
+    expect(addChannel([], "nope")).toEqual([]);
+    expect(err({ ...served(), notify: { quietMinutes: 10, channels: [addChannel([], "slack")[0]] } })).toBe("notify.channels[0].webhookUrl: is required when the channel is enabled");
+  });
+
+  it("says what a secret field shows and which control it has", () => {
+    const set = { set: true }, unset = { set: false };
+    expect(secretState(set, set)).toEqual({ mode: "set", text: "Set", tone: "ok" });
+    expect(secretState(set, set, true)).toEqual({ mode: "input", text: "Replacing", tone: "wait" });
+    expect(secretState("a new value", set)).toEqual({ mode: "input", text: "Will be replaced", tone: "wait" });
+    expect(secretState(unset, set)).toEqual({ mode: "cleared", text: "Will be cleared", tone: "wait" });
+    expect(secretState(null, set)).toEqual({ mode: "cleared", text: "Will be cleared", tone: "wait" });
+    expect(secretState(unset, unset)).toEqual({ mode: "input", text: "Not set", tone: "none" });
+    expect(secretState("a new value", unset)).toEqual({ mode: "input", text: "Will be set", tone: "wait" });
+    expect(secretState(unset, undefined)).toEqual({ mode: "input", text: "Not set", tone: "none" }); // a channel that is new has no saved copy
+    expect(secretState(set, undefined).mode).toBe("set");
+  });
+
+  it("matches a channel to the saved one by id and type, as the server keeps a secret", () => {
+    const base = settingsToDraft(served());
+    expect(savedChannel(base, { id: "ops", type: "slack" })).toBe(base.notify.channels[0]);
+    expect(savedChannel(base, { id: "ops", type: "webhook" })).toBeUndefined();
+    expect(savedChannel(base, { id: "other", type: "slack" })).toBeUndefined();
+  });
+
+  it("shows no secret in a draft that was saved: the answer holds only { set }", () => {
+    const draft = settingsToDraft(served());
+    expect(JSON.stringify(draft)).not.toContain("enc");
+    expect(draft.notify.channels[0].webhookUrl).toEqual({ set: true });
+  });
+
+  it("splits the server's error into a path and a reason, and finds the field to show it at", () => {
+    expect(settingsError("form.fields[3].mode: must be hidden, optional or required")).toEqual({ path: "form.fields[3].mode", reason: "must be hidden, optional or required" });
+    expect(settingsError("access.allowedOrigins[0]: must be an origin like https://example.com: x")).toMatchObject({ path: "access.allowedOrigins[0]" });
+    expect(settingsError("widget.strings.panel.title: must have 1 to 500 characters")).toEqual({ path: "widget.strings.panel.title", reason: "must have 1 to 500 characters" });
+    expect(settingsError("settings: must be an object")).toEqual({ path: "settings", reason: "must be an object" });
+    for (const m of ["SETTINGS_KEY is not set", "body too large", "invalid json", "TypeError: Failed to fetch"]) expect(settingsError(m)).toEqual({ path: "", reason: m });
+    expect(pathChain("form.fields[3].choices[2]")).toEqual(["form.fields[3].choices[2]", "form.fields[3].choices", "form.fields[3]", "form.fields", "form"]);
+    expect(pathChain("widget.strings.panel.title")).toEqual(["widget.strings.panel.title", "widget.strings.panel", "widget.strings", "widget"]);
+    expect(pathChain("version")).toEqual(["version"]);
+    expect(pathChain("")).toEqual([]);
+    expect(["form.fields[3].mode", "notify.channels[0].url", "widget.strings.a", "version", "settings", ""].map(errorTab)).toEqual(["form", "notify", "widget", "", "", ""]);
+  });
+
+  it("maps the real messages of the server to the tab that holds them", () => {
+    const bad = (doc: object) => settingsError(err(doc));
+    const doc = served();
+    expect(bad({ ...doc, access: { ...doc.access, allowedOrigins: ["not an origin"] } }).path).toBe("access.allowedOrigins[0]");
+    expect(bad({ ...doc, privacy: { ...doc.privacy, imageRetentionDays: 999 } }).path).toBe("privacy.imageRetentionDays");
+    expect(bad({ ...doc, diagnostics: { ...doc.diagnostics, console: { enabled: true, max: 99 } } }).path).toBe("diagnostics.console.max");
+    expect(bad({ ...doc, widget: { ...doc.widget, launcher: { ...doc.widget.launcher, background: "red" } } }).path).toBe("widget.launcher.background");
+    expect(bad({ ...doc, notify: { ...doc.notify, channels: [{ ...doc.notify.channels[0], webhookUrl: "http://example.com/x" }] } })).toMatchObject({ path: "notify.channels[0].webhookUrl", reason: "must be an https URL" });
+    expect(errorTab(bad({ ...doc, access: { ...doc.access, allowedOrigins: ["x"] } }).path)).toBe("access");
+  });
+
+  it("keeps the page of a mailbox's settings in the URL hash", () => {
+    expect(settingsHash("my-site")).toBe("#/settings/my-site");
+    expect(settingsRoute("#/settings/my-site")).toBe("my-site");
+    for (const h of ["", "#/", "#/?project=my-site", "#/settings/", "#/settings/My-Site", "#/settings/a/b", "#/settings/-x", "#pair=ab"]) expect(settingsRoute(h), h).toBe("");
+    expect(decodeHash("#/settings/my-site")).toEqual(DEFAULT_STATE); // the list state is not touched
+  });
+
+  it("g then s is the settings shortcut", () => {
+    expect(shortcutAction("s", true)).toEqual({ action: "settings", pendingG: false });
+    expect(shortcutAction("s")).toEqual({ action: "skip", pendingG: false });
   });
 });
