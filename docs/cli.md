@@ -5,7 +5,8 @@ How to install and configure the `postbox` command line tool, and every command 
 [Back to the README](../README.md) · [All docs](README.md) · [Agent guide](agent-guide.md)
 
 `@dalathappyfarm/postbox-cli` is the command line client for a self-hosted Postbox.
-You work the queue of decided letters, read a brief with its photos, add a letter, set a status, and keep the settings of a mailbox as code.
+You work the queue of decided letters, read a brief with its photos, add a letter, and set a status.
+You can also keep the settings of a mailbox as code.
 
 <!-- diagram source: diagrams/cli.json -->
 ![postbox CLI: you mark letters Ready in the dashboard; the CLI claims and closes them on your Postbox server. postbox claim moves a letter from Ready to In progress, postbox done moves it to Done.](diagrams/cli.svg)
@@ -86,7 +87,7 @@ With the agent token each one prints `403 forbidden for the agent token: this co
 
 A path reads like the keys of the JSON: `form.fields[0].mode`, `access.rateLimits.perDeviceHour`, `notify.channels[0].enabled`.
 A key with a dot goes in brackets and quotes: `widget.strings["panel.title"]`.
-`set` takes a list as a path index up to its length, so `notify.channels[1]` adds the next channel.
+A path can end with the next free index of a list: `notify.channels[1]` adds a second channel when the list has one.
 The value is JSON when it parses (`30`, `true`, `null`, `["a","b"]`, `{"id":"ops",...}`), else text.
 To set a text that looks like JSON, quote it: `'"123"'`.
 
