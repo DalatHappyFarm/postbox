@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cleanLogs, cleanMarks, cleanTrail, INVISIBLE, noteText, oneLine, stripInvisible } from "../lib/context.ts";
 import { INVISIBLE as CLI_INVISIBLE } from "../packages/cli/src/index.ts";
 import { INVISIBLE as DASHBOARD_INVISIBLE } from "../public/lib.js";
+import { DEFAULT_SETTINGS } from "../lib/settings.ts";
 import { setup } from "./helpers.ts";
 
 describe("invisible characters", () => {
@@ -32,20 +33,59 @@ describe("invisible characters", () => {
   });
 });
 
+const CAPS = DEFAULT_SETTINGS.diagnostics;
+
 describe("cleanLogs", () => {
   it("keeps valid entries (newest 20), drops bad ones, cuts strings and normalises fields", () => {
     const good = { kind: "request", message: "Internal Server Error", method: "post", url: "https://shop.test/api/cart", status: 500, seconds_before: 3.4 };
-    expect(cleanLogs([good, { kind: "error", message: "x".repeat(400), source: "https://shop.test/app.js:1:2", seconds_before: 0 }])).toEqual([
+    expect(cleanLogs([good, { kind: "error", message: "x".repeat(400), source: "https://shop.test/app.js:1:2", seconds_before: 0 }], CAPS)).toEqual([
       { kind: "request", message: "Internal Server Error", method: "POST", url: "https://shop.test/api/cart", status: 500, seconds_before: 3 },
       { kind: "error", message: "x".repeat(300), source: "https://shop.test/app.js:1:2", seconds_before: 0 },
     ]);
     const bad = [null, 7, "x", { kind: "nope", message: "m", seconds_before: 1 }, { kind: "error", seconds_before: 1 }, { kind: "error", message: "m", seconds_before: -1 },
       { kind: "error", message: "m" }, { kind: "error", message: "  ", seconds_before: 1 }];
-    expect(cleanLogs(bad)).toBeNull();
-    expect(cleanLogs({ kind: "error" })).toBeNull();
-    expect(cleanLogs([{ kind: "request", message: "", method: "GET<script>", status: 1000, seconds_before: 1e9 }])).toEqual([{ kind: "request", message: "", seconds_before: 86400 }]);
+    expect(cleanLogs(bad, CAPS)).toBeNull();
+    expect(cleanLogs({ kind: "error" }, CAPS)).toBeNull();
+    expect(cleanLogs([{ kind: "request", message: "", method: "GET<script>", status: 1000, seconds_before: 1e9 }], CAPS)).toEqual([{ kind: "request", message: "", seconds_before: 86400 }]);
     const many = Array.from({ length: 30 }, (_, n) => ({ kind: "console", message: `m${n}`, seconds_before: 30 - n }));
-    expect(cleanLogs(many)!.map((e) => e.message)).toEqual(Array.from({ length: 20 }, (_, n) => `m${n + 10}`));
+    expect(cleanLogs(many, CAPS)!.map((e) => e.message)).toEqual(Array.from({ length: 20 }, (_, n) => `m${n + 10}`));
+  });
+
+  const caps = (c: [boolean, number], n: [boolean, number]) => ({ console: { enabled: c[0], max: c[1] }, network: { enabled: n[0], max: n[1] } });
+  const mixed = Array.from({ length: 12 }, (_, i) => ({ kind: i % 2 ? "request" : "error", message: `m${i}`, seconds_before: 12 - i }));
+
+  it("keeps the newest `max` of each group on its own: console is error, rejection and console; network is request and resource", () => {
+    const names = (r: ReturnType<typeof cleanLogs>) => r!.map((e) => e.message);
+    expect(names(cleanLogs(mixed, caps([true, 2], [true, 3])))).toEqual(["m7", "m8", "m9", "m10", "m11"]); // errors m8 m10, requests m7 m9 m11; oldest first
+    expect(names(cleanLogs(mixed, caps([true, 50], [true, 1])))).toEqual(["m0", "m2", "m4", "m6", "m8", "m10", "m11"]);
+    const kinds = ["error", "rejection", "console", "resource", "request"].map((kind) => ({ kind, message: kind, seconds_before: 1 }));
+    expect(names(cleanLogs(kinds, caps([true, 1], [true, 1])))).toEqual(["console", "request"]);
+    expect(cleanLogs(kinds, caps([true, 3], [true, 2]))).toHaveLength(5);
+  });
+
+  it("drops a group that is off, and everything when both are off or max is 0", () => {
+    expect(cleanLogs(mixed, caps([false, 50], [true, 50]))!.map((e) => e.kind)).toEqual(Array(6).fill("request"));
+    expect(cleanLogs(mixed, caps([true, 50], [false, 50]))!.map((e) => e.kind)).toEqual(Array(6).fill("error"));
+    expect(cleanLogs(mixed, caps([false, 20], [false, 20]))).toBeNull();
+    expect(cleanLogs(mixed, caps([true, 0], [true, 0]))).toBeNull();
+    expect(cleanLogs(mixed, caps([true, 0], [true, 1]))!.map((e) => e.message)).toEqual(["m11"]);
+  });
+
+  it("a bad entry does not use up a place of the cap", () => {
+    const list = [{ kind: "error", message: "old", seconds_before: 9 }, { kind: "error", message: "bad", seconds_before: -1 }, null, { kind: "error", message: "new", seconds_before: 1 }];
+    expect(cleanLogs(list, caps([true, 2], [true, 2]))!.map((e) => e.message)).toEqual(["old", "new"]);
+  });
+
+  it("keeps the duration and the request id of a request, each cut or dropped when it is not valid", () => {
+    const entry = (extra: object) => cleanLogs([{ kind: "request", message: "Bad Gateway", method: "get", url: "https://api.example.com/x", status: 502, seconds_before: 2, ...extra }], CAPS)![0];
+    expect(entry({ duration_ms: 1234, request_id: "8a1b2c3d4e5f6789-SIN" })).toEqual({ kind: "request", message: "Bad Gateway", method: "GET", url: "https://api.example.com/x", status: 502, seconds_before: 2, duration_ms: 1234, request_id: "8a1b2c3d4e5f6789-SIN" });
+    expect(entry({ request_id: "sin1::iad1::abcde-1700000000000-0123456789ab" }).request_id).toBe("sin1::iad1::abcde-1700000000000-0123456789ab");
+    for (const duration_ms of [-1, 1.5, "12", null, NaN, Infinity]) expect(entry({ duration_ms }), String(duration_ms)).not.toHaveProperty("duration_ms");
+    expect(entry({ duration_ms: 1e12 }).duration_ms).toBe(3_600_000);
+    expect(entry({ duration_ms: 0 }).duration_ms).toBe(0);
+    for (const request_id of ["has space", "semi;colon", "<b>", 7, "\u200b", ""]) expect(entry({ request_id }), String(request_id)).not.toHaveProperty("request_id");
+    expect(entry({ request_id: "x".repeat(150) }).request_id).toBe("x".repeat(100));
+    expect(entry({})).not.toHaveProperty("request_id");
   });
 });
 

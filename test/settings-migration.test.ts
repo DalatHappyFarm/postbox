@@ -29,7 +29,7 @@ describe.skipIf(!PG)("Postgres 0018_settings", () => {
   it("moves allowed_origins into settings.access.allowedOrigins, keeps the column, and gives every mailbox a version", async () => {
     const { db, migrate } = await before();
     await db.query("insert into projects (slug, name, public_key, allowed_origins) values ('a', 'A', $1, $2), ('b', 'B', $3, '{}')", [key(1), origins, key(2)]);
-    expect(await applyMigrations(migrate, MIGRATIONS)).toEqual(["0018_settings.sql"]);
+    expect(await applyMigrations(migrate, MIGRATIONS)).toContain("0018_settings.sql"); // later migrations run too
     const rows = (await db.query<any>("select slug, settings, allowed_origins from projects order by slug")).rows;
     expect(rows.map((r) => r.settings)).toEqual([{ version: 1, access: { allowedOrigins: origins } }, { version: 1, access: { allowedOrigins: [] } }]);
     expect(rows[0].allowed_origins).toEqual(origins);
