@@ -8,7 +8,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "types": ["@cloudflare/workers-types", "node"]
   },
-  "include": ["lib", "functions", "scripts", "test"]
+  "include": ["lib", "functions", "api", "server", "scripts", "test"]
 }

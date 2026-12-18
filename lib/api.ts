@@ -1,25 +1,26 @@
 import { neon } from "@neondatabase/serverless";
 import { MAX_PIXELS, stripJpeg } from "./jpeg.ts";
-import { ipGroup } from "./ip.ts";
-import { readLimits, type Limits } from "./limits.ts";
-import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine } from "./context.ts";
+import { blobStore, type BlobEnv, type BlobStore, type R2 } from "./blob.ts";
+import { clientIp, ipGroup } from "./ip.ts";
+import { CLOUDFLARE, type Platform } from "./platform.ts";
+import { readLimits, tooBig, type Limits } from "./limits.ts";
+import { cleanLogs, cleanMarks, cleanTrail, noteText, oneLine, type LogCaps } from "./context.ts";
+import { checkFields } from "./fields.ts";
+import { sealSettings } from "./crypto-settings.ts";
 import { notifyNewLetter } from "./notify.ts";
 import { connectTelegram, telegramUpdate } from "./telegram.ts";
 import { MAX_ORIGINS, normalizeOrigin, originAllowed } from "./origins.ts";
 import { hex, sha256, tokenOk } from "./secure.ts";
-import { DbConflict, DbInvalid, type Row, type Store } from "./store.ts";
+import { DEFAULT_SETTINGS, MAX_SETTINGS_BYTES, effectiveSettings, publicConfig, redactSettings, validateSettings, type Effective } from "./settings.ts";
+import { DbConflict, DbInvalid, type Project, type Row, type Store } from "./store.ts";
+import { MAX_UPLOADS_BODY, claimUploads, parseWanted, presign as presignAll } from "./uploads.ts";
 import { d1Store } from "./store-d1.ts";
 import { pgStore, type Sql } from "./store-pg.ts";
 
-export type { Row, Store };
-export type R2 = {
-  put(key: string, value: Uint8Array, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
-  get(key: string, opts?: { onlyIf?: Headers }): Promise<{ body?: ReadableStream | null; httpEtag?: string } | null>;
-  delete(keys: string | string[]): Promise<unknown>;
-};
-export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SHOTS?: R2; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string } & { [K in keyof Limits]?: string | number };
-/** Work that may finish after the response (Pages: ctx.waitUntil), and the fetch it uses; tests pass their own. */
-export type Deps = { wait: (p: Promise<unknown>) => void; fetch: typeof fetch };
+export type { Row, Store, R2 };
+export type Env = { DB?: D1Database; DATABASE_URL?: string; ADMIN_TOKEN?: string; AGENT_TOKEN?: string; SETTINGS_KEY?: string; TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string; CLIENT_IP_HEADER?: string; DIRECT_UPLOAD?: string } & BlobEnv & { [K in keyof Limits]?: string | number };
+/** Work that may finish after the response (Pages: ctx.waitUntil), the fetch it uses, and the host (default Cloudflare); tests pass their own. */
+export type Deps = { wait: (p: Promise<unknown>) => void; fetch: typeof fetch; platform?: Platform };
 const DEFAULT_DEPS: Deps = { wait: () => {}, fetch: (...a) => fetch(...a) };
 
 const KINDS = ["bug", "idea", "other"];
@@ -28,7 +29,7 @@ const SOURCES = ["app", "web"];
 const LABEL = /^[a-z0-9-]{1,32}$/;
 const PLATFORMS = ["ios", "android", "web"];
 const BODY_SLACK = 64 * 1024; // meta fields and multipart framing on top of the images
-const MAX_META = 256 * 1024; // a full meta (note, 20 logs, 9 marks) is well under this; parsed only below it
+const MAX_META = 256 * 1024; // a full meta (note, 100 logs, 9 marks) is well under this; parsed only below it
 const IMAGE_TYPES = ["image/jpeg", "image/png"];
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -48,6 +49,8 @@ const CORS = {
   "access-control-max-age": "86400",
 };
 
+const CORS_GET = { ...CORS, "access-control-allow-methods": "GET, OPTIONS" };
+
 // public/_headers does not reach responses built here, so every JSON answer carries its own.
 const JSON_HEADERS = { "content-type": "application/json", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; frame-ancestors 'none'" };
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
@@ -56,26 +59,34 @@ const fail = (status: number, error: string, headers: HeadersInit = {}) => json(
 
 
 const segments = (pathname: string) => pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
-/** The one path handle() hands to submit(); route() uses the same test to give its own errors the CORS headers. */
-const isSubmit = (pathname: string) => { const s = segments(pathname); return s.length === 1 && s[0] === "submit"; };
+/** The paths without a token: route() uses the same test to give its own errors their CORS headers. */
+const isPublic = (pathname: string, name: "submit" | "config" | "uploads") => { const s = segments(pathname); return s.length === 1 && s[0] === name; };
 
 export async function handle(req: Request, env: Env, store: Store, deps: Deps = DEFAULT_DEPS): Promise<Response> {
   const { pathname } = new URL(req.url);
   const seg = segments(pathname);
   const m = req.method;
   const L = readLimits(env);
+  const blobs = blobStore(env, { fetch: deps.fetch, oidcToken: deps.platform?.oidcToken });
+  // Direct upload needs a store that can presign, and DIRECT_UPLOAD=off turns it off (a bucket that has no CORS rule for the widget).
+  const presign = env.DIRECT_UPLOAD?.trim().toLowerCase() === "off" ? undefined : blobs?.presignPut?.bind(blobs);
 
   if (seg[0] === "limits" && seg.length === 1 && m === "GET") {
     return json(
-      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_thumb_bytes: L.MAX_THUMB_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES },
+      { max_attachments: L.MAX_ATTACHMENTS, max_image_bytes: L.MAX_IMAGE_BYTES, max_total_bytes: L.MAX_TOTAL_BYTES, max_thumb_bytes: L.MAX_THUMB_BYTES, max_text: L.MAX_TEXT, image_types: IMAGE_TYPES, upload: presign ? "direct" : "multipart" },
       200,
       { "cache-control": "public, max-age=3600", "access-control-allow-origin": "*" },
     );
   }
-  if (seg[0] === "submit" && seg.length === 1) {
+  if ((seg[0] === "submit" || seg[0] === "uploads") && seg.length === 1) {
     if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (m !== "POST") return fail(405, "method not allowed", CORS);
-    return submit(req, env, store, L, deps);
+    return seg[0] === "submit" ? submit(req, env, store, L, deps, blobs) : uploads(req, env, store, L, deps, presign);
+  }
+  if (seg[0] === "config" && seg.length === 1) {
+    if (m === "OPTIONS") return new Response(null, { status: 204, headers: CORS_GET });
+    if (m !== "GET") return fail(405, "method not allowed", CORS_GET);
+    return config(req, store, L);
   }
 
   // An agent token equal to the admin token would grant the agent everything; refuse to serve.
@@ -101,23 +112,27 @@ export async function handle(req: Request, env: Env, store: Store, deps: Deps = 
     if (m === "POST") return createProject(req, store);
   }
   if (seg[0] === "projects" && seg.length === 2 && m === "PATCH") return patchProject(seg[1], req, store);
+  if (seg[0] === "projects" && seg[2] === "settings" && seg.length === 3) {
+    if (m === "GET") return getSettings(seg[1], store);
+    if (m === "PUT") return putSettings(seg[1], req, env, store);
+  }
   if (seg[0] === "pair" && seg.length === 1 && m === "POST") return newPair(store);
   if (seg[0] === "devices" && seg.length === 1 && m === "GET") return json((await store.devices()).map((d) => ({ ...d, current: d.id === device })));
   if (seg[0] === "devices" && seg.length === 2 && m === "DELETE") return revokeDevice(seg[1], device, store);
   if (seg[0] === "telegram" && seg[1] === "connect" && seg.length === 2 && m === "POST") return connectTelegram(req, env, deps.fetch);
   if (seg[0] === "feedback") {
     if (seg.length === 1 && m === "GET") return list(new URL(req.url), store);
-    if (seg.length === 1 && m === "POST") return addLetter(req, env, store, L);
+    if (seg.length === 1 && m === "POST") return addLetter(req, blobs, store, L);
     if (seg.length === 2 && seg[1] === "bulk" && m === "POST") return bulk(req, store);
-    if (seg.length === 2 && seg[1] === "delete" && m === "POST") return remove(req, env, store);
+    if (seg.length === 2 && seg[1] === "delete" && m === "POST") return remove(req, blobs, store);
     const id = /^\d{1,9}$/.test(seg[1] ?? "") ? Number(seg[1]) : null;
     if (seg.length >= 2 && id === null) return fail(404, "not found");
     if (seg.length === 2 && m === "GET") return one(id!, store);
     if (seg.length === 2 && m === "PATCH") return patch(id!, req, store, L, role);
     if (seg.length === 3 && seg[2] === "claim" && m === "POST") return claim(id!, store);
-    if (m === "GET" && seg.length === 3 && seg[2] === "screenshot") return attachment(id!, 0, req, env, store);
-    if (m === "GET" && seg.length === 3 && seg[2] === "thumb") return thumb(id!, req, env, store);
-    if (m === "GET" && seg.length === 4 && seg[2] === "attachments" && /^\d{1,4}$/.test(seg[3])) return attachment(id!, Number(seg[3]), req, env, store);
+    if (m === "GET" && seg.length === 3 && seg[2] === "screenshot") return attachment(id!, 0, req, blobs, store);
+    if (m === "GET" && seg.length === 3 && seg[2] === "thumb") return thumb(id!, req, blobs, store);
+    if (m === "GET" && seg.length === 4 && seg[2] === "attachments" && /^\d{1,4}$/.test(seg[3])) return attachment(id!, Number(seg[3]), req, blobs, store);
   }
   return fail(404, "not found");
 }
@@ -131,11 +146,6 @@ const sniff = (b: Uint8Array): { ext: string; mime: string } | null =>
   b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? { ext: "jpg", mime: "image/jpeg" }
   : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((x, i) => b[i] === x) ? { ext: "png", mime: "image/png" }
   : null;
-
-/** R2 deletes at most 1000 keys per call. */
-async function deleteKeys(shots: R2, keys: string[]) {
-  for (let i = 0; i < keys.length; i += 1000) await shots.delete(keys.slice(i, i + 1000));
-}
 
 type Img = { kind: "screenshot" | "photo"; bytes: Uint8Array; ext: string; mime: string };
 
@@ -159,52 +169,127 @@ function prepare(raw: Uint8Array, kind: Img["kind"]): Img | [number, string] {
 
 const META_FIELDS = [["screen", 200], ["app_version", 200], ["build", 200], ["device", 200], ["os", 200], ["locale", 200], ["url", 2000], ["device_id", 200]] as const;
 
-async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps): Promise<Response> {
-  const bad = (status: number, error: string) => fail(status, error, CORS);
-  // 1. key and rate limit first: a rejected caller costs no body read.
+/** The mailbox of the public key, with its settings as the server applies them; or the 401 or 403 answer. */
+async function openMailbox(req: Request, store: Store, L: Limits, bad: (status: number, error: string) => Response): Promise<{ project: Project; settings: Effective } | Response> {
   const key = req.headers.get("x-project-key");
   if (!key) return bad(401, "missing project key");
   const project = await store.projectByKey(key);
   if (!project) return bad(401, "invalid project key");
-  // Before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
-  if (!originAllowed(req.headers.get("origin"), project.allowed_origins)) return bad(403, "origin not allowed");
+  const settings = effectiveSettings(project.settings, L);
+  if (!originAllowed(req.headers.get("origin"), settings.access.allowedOrigins)) return bad(403, "origin not allowed");
+  return { project, settings };
+}
+
+/** What the widget needs of the mailbox's settings. Same key and origin checks as submit. */
+async function config(req: Request, store: Store, L: Limits) {
+  const box = await openMailbox(req, store, L, (status, error) => fail(status, error, CORS_GET));
+  if (box instanceof Response) return box;
+  return json(publicConfig(box.settings), 200, { ...CORS_GET, "cache-control": "no-store" });
+}
+
+type Admitted = { project: Project; settings: Effective; reporter: string; atLimit: boolean; log: () => Promise<void> };
+
+/**
+ * The checks that every public call which takes a letter or its images passes: key, origin, rate limits, a full mailbox.
+ * The caller logs the call with `log()`, so that each call counts once.
+ * `spare` is for a submit that says `?uploads=1`: its own uploads call has logged this letter already, so a counter that is exactly at its limit does not refuse yet.
+ * `atLimit` tells the submit that this happened, and the submit then decides after it has read the body.
+ * Without the flag, a counter at its limit refuses before any body is read.
+ */
+async function admit(req: Request, env: Env, store: Store, L: Limits, deps: Deps, bad: (status: number, error: string) => Response, spare = false): Promise<Admitted | Response> {
+  // 1. key and rate limit first: a rejected caller costs no body read.
+  // The origin check comes before the rate limit, so a page on another site cannot use up the mailbox's hourly allowance.
+  const box = await openMailbox(req, store, L, bad);
+  if (box instanceof Response) return box;
+  const { project, settings: S } = box;
 
   // An IPv6 caller owns a whole /64, so the address is grouped; otherwise one caller could rotate through 2^64 addresses.
-  const ip = ipGroup(req.headers.get("cf-connecting-ip") ?? "unknown");
+  const ip = ipGroup(clientIp(req.headers, deps.platform ?? CLOUDFLARE, env.CLIENT_IP_HEADER));
   // ponytail: plain sha-256 of ip + device id, no secret salt; the hash only groups submits, add a salt if it is ever shown to anyone.
   // The device id comes from a header so the check needs no body; without it the limit is per ip.
   const reporter = hex(await sha256(`${ip}|${(req.headers.get("x-device-id") ?? "").slice(0, 200)}`));
   const ipHash = hex(await sha256(ip));
   const n = await store.rateCounts(reporter, ipHash, project.id, HOUR);
-  if (n.device >= L.RATE_PER_DEVICE_HOUR || n.ip >= L.RATE_PER_IP_HOUR || n.project >= L.RATE_PER_PROJECT_HOUR) return bad(429, "rate limit exceeded");
+  const rate = S.access.rateLimits;
+  const room = spare ? 1 : 0;
+  const counts: [number, number][] = [[n.device, rate.perDeviceHour], [n.ip, rate.perIpHour], [n.project, rate.perMailboxHour]];
+  if (counts.some(([used, limit]) => used >= limit + room)) return bad(429, "rate limit exceeded");
   // Letters in status new never expire, so a flood would fill the database until the owner moves letters out of new.
   if ((await store.unreadCount(project.id)) >= L.MAX_NEW_LETTERS) return bad(429, "mailbox full");
   // ponytail: count-then-insert is not atomic, so a burst can overshoot the limit slightly; fine for a single-owner test tool.
-  // Logged before the body is read, so malformed floods count too.
-  await store.logSubmit(project.id, reporter, ipHash);
+  return { project, settings: S, reporter, atLimit: counts.some(([used, limit]) => used >= limit), log: () => store.logSubmit(project.id, reporter, ipHash) };
+}
 
-  const p = await parseLetter(req, env, L, bad);
-  if (p instanceof Response) return p;
+async function submit(req: Request, env: Env, store: Store, L: Limits, deps: Deps, blobs: BlobStore | null): Promise<Response> {
+  const bad = (status: number, error: string) => fail(status, error, CORS);
+  const a = await admit(req, env, store, L, deps, bad, new URL(req.url).searchParams.get("uploads") === "1");
+  if (a instanceof Response) return a;
+  const { project, settings: S, reporter } = a;
 
-  // Retention promised to users: images go 90 days after the letter came in, handled letters 180 days after they were closed.
+  // The staging objects of a direct upload are gone once the letter is stored, and also when the submit fails.
+  const staged: string[] = [];
+  const finish = (res: Response) => {
+    if (staged.length && blobs) deps.wait(blobs.delete(staged).catch((e) => console.error("staging delete failed:", e instanceof Error ? e.message : "unknown")));
+    return res;
+  };
+  // One letter counts once. A letter whose images came from an uploads call was counted there, so it logs nothing here.
+  // Every other submit logs, whatever its result, so malformed floods count too; a failed claim of fake ids logs as well.
+  let p: Letter | Response;
+  try {
+    p = await parseLetter(req, blobs, L, bad, S.diagnostics, S, staged);
+  } catch (e) {
+    await a.log();
+    throw e;
+  }
+  const counted = !(p instanceof Response) && staged.length > 0;
+  if (!counted) await a.log();
+  if (p instanceof Response) return finish(p);
+  if (a.atLimit && !counted) return bad(429, "rate limit exceeded");
+
+  // Retention promised to users: each mailbox sets its days (settings.privacy); the ages here are for a mailbox that has no value.
   // ponytail: runs on submit, 200 letters per kind of work at most, so a mailbox with no new feedback keeps old data longer; move to a cron trigger if that matters.
-  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: 180 * DAY, imageAgeMs: 90 * DAY, limit: PRUNE_LIMIT });
+  const { keys, purged } = await store.prune({ logAgeMs: DAY, closedAgeMs: DEFAULT_SETTINGS.privacy.closedLetterRetentionDays * DAY, imageAgeMs: DEFAULT_SETTINGS.privacy.imageRetentionDays * DAY, limit: PRUNE_LIMIT });
   // After the response. A failed delete leaves the letters unmarked, so the next submit tries again.
-  if (keys.length && env.SHOTS) deps.wait(deleteKeys(env.SHOTS, keys).then(() => purged.length ? store.markPurged(purged) : undefined)
+  if (keys.length && blobs) deps.wait(blobs.delete(keys).then(() => purged.length ? store.markPurged(purged) : undefined)
     .catch((e) => console.error("image purge failed:", e instanceof Error ? e.message : "unknown")));
 
-  const id = await saveLetter(env, store, project, p, "app", reporter);
-  if (id === null) return bad(500, "could not store images");
+  const id = await saveLetter(blobs, store, project, p, "app", reporter);
+  if (id === null) return finish(bad(500, "could not store images"));
   const letter = { id, kind: p.kind, text: p.text, screen: p.f.screen, platform: p.b.platform ?? null, marks: p.f.marks?.length ?? 0 };
   deps.wait(notifyNewLetter(env, store, project, letter, new URL(req.url).origin, deps.fetch)
     .catch((e) => console.error("notify failed:", e instanceof Error ? e.message : "unknown")));
-  return json({ id }, 201, CORS);
+  return finish(json({ id }, 201, CORS));
+}
+
+/** Step one of a direct upload: a presigned PUT for each image the browser wants to send. Step two is the submit, with `uploads`. */
+async function uploads(req: Request, env: Env, store: Store, L: Limits, deps: Deps, presign: NonNullable<BlobStore["presignPut"]> | undefined): Promise<Response> {
+  const bad = (status: number, error: string) => fail(status, error, CORS);
+  if (!presign) return bad(501, "direct upload is not available");
+  const a = await admit(req, env, store, L, deps, bad);
+  if (a instanceof Response) return a;
+  await a.log(); // before the body is read, so malformed floods count too
+  const cl = req.headers.get("content-length");
+  if (cl === null || !/^\d{1,15}$/.test(cl)) return bad(411, "content-length required");
+  if (Number(cl) > MAX_UPLOADS_BODY) return bad(413, "body too large");
+  let body: unknown;
+  try {
+    body = JSON.parse(await req.text());
+  } catch {
+    return bad(400, "invalid json");
+  }
+  const want = parseWanted(body, L);
+  if ("error" in want) return bad(want.status, want.error);
+  return json({ uploads: await presignAll(presign, want.ok) }, 200, { ...CORS, "cache-control": "no-store" });
 }
 
 type Letter = { b: Row; text: string; kind: string; f: Row; imgs: Img[]; thumb: Img | null };
 
-/** Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping. */
-async function parseLetter(req: Request, env: Env, L: Limits, bad: (status: number, error: string) => Response): Promise<Letter | Response> {
+/**
+ * Steps 2 to 5 shared by the public submit and the admin add: length guard, body, field checks, sizes, magic bytes, stripping.
+ * `S` (the mailbox settings) is given by the public submit: it checks the reporter fields against the form before any image is read.
+ * `staged` is given by the public submit too: it takes the `uploads` of a direct upload, and gets the keys of the staging objects to delete.
+ */
+async function parseLetter(req: Request, blobs: BlobStore | null, L: Limits, bad: (status: number, error: string) => Response, diagnostics: LogCaps, S?: Effective, staged?: string[]): Promise<Letter | Response> {
   // 2. Content-Length guard before parsing.
   const multipart = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data");
   const cl = req.headers.get("content-length");
@@ -263,12 +348,23 @@ async function parseLetter(req: Request, env: Env, L: Limits, bad: (status: numb
     if (v === undefined) return bad(400, `invalid ${k}`);
     f[k] = v;
   }
+  f.fields = null;
+  if (S) {
+    const r = checkFields(b.fields, S.form.fields, { anonymous: S.access.allowAnonymous });
+    if ("error" in r) return bad(r.status, r.error);
+    f.fields = r.ok;
+  }
 
-  // 3. counts and sizes, from the declared sizes, before any image byte is read.
-  if (files.length + (jsonShot !== null ? 1 : 0) > L.MAX_ATTACHMENTS) return bad(413, "too many images");
-  if (files.some((x) => x.blob.size > L.MAX_IMAGE_BYTES)) return bad(413, "image too large");
-  if (files.reduce((n, x) => n + x.blob.size, 0) > L.MAX_TOTAL_BYTES) return bad(413, "images too large together");
-  if (thumbBlob && thumbBlob.size > L.MAX_THUMB_BYTES) return bad(413, "thumb too large");
+  if (staged && b.uploads !== undefined) {
+    const got = await claimUploads(blobs, b.uploads, L, staged);
+    if ("error" in got) return bad(got.status, got.error);
+    files.push(...got.files);
+    thumbBlob = got.thumb ?? thumbBlob;
+  }
+
+  // 3. counts and sizes, from the declared sizes (for a direct upload, the real ones), before any image byte is decoded.
+  const big = tooBig(files.length + (jsonShot !== null ? 1 : 0), files.map((x) => x.blob.size), thumbBlob?.size ?? 0, L);
+  if (big) return bad(413, big);
 
   const raws: { kind: Img["kind"]; bytes: Uint8Array }[] = [];
   if (jsonShot !== null) {
@@ -295,19 +391,19 @@ async function parseLetter(req: Request, env: Env, L: Limits, bad: (status: numb
     if (t.mime !== "image/jpeg") return bad(415, "thumb must be jpeg");
     thumb = t;
   }
-  if (imgs.length && !env.SHOTS) return bad(500, "misconfigured");
-  f.logs = cleanLogs(b.logs);
+  if (imgs.length && !blobs) return bad(500, "misconfigured");
+  f.logs = cleanLogs(b.logs, diagnostics);
   f.marks = cleanMarks(b.marks, b.element);
   f.trail = cleanTrail(b.trail);
   return { b, text, kind, f, imgs, thumb };
 }
 
 /** Insert the row, then write images in parallel; any failure removes what was written and the row. Returns the new id or null. */
-async function saveLetter(env: Env, store: Store, project: { id: number; slug: string }, p: Letter, source: "app" | "web", reporter: string | null): Promise<number | null> {
+async function saveLetter(blobs: BlobStore | null, store: Store, project: { id: number; slug: string }, p: Letter, source: "app" | "web", reporter: string | null): Promise<number | null> {
   const { b, text, kind, f, imgs, thumb } = p;
   const id = await store.insertLetter({
     project_id: project.id, kind, text, screen: f.screen, app_version: f.app_version, build: f.build, platform: b.platform ?? null, device: f.device, os: f.os,
-    locale: f.locale, url: f.url, reporter_hash: reporter, source, logs: f.logs, marks: f.marks, trail: f.trail,
+    locale: f.locale, url: f.url, reporter_hash: reporter, source, logs: f.logs, marks: f.marks, trail: f.trail, fields: f.fields,
   });
 
   if (imgs.length) {
@@ -318,12 +414,13 @@ async function saveLetter(env: Env, store: Store, project: { id: number; slug: s
     const keys = [...meta.map((m) => m.r2_key), ...(thumbKey ? [thumbKey] : [])];
     try {
       await Promise.all([
-        ...imgs.map((x, n) => env.SHOTS!.put(meta[n].r2_key, x.bytes, { httpMetadata: { contentType: x.mime } })),
-        ...(thumb ? [env.SHOTS!.put(thumbKey!, thumb.bytes, { httpMetadata: { contentType: "image/jpeg" } })] : []),
+        ...imgs.map((x, n) => blobs!.put(meta[n].r2_key, x.bytes, x.mime)),
+        ...(thumb ? [blobs!.put(thumbKey!, thumb.bytes, "image/jpeg")] : []),
       ]);
       await store.attachImages(id, meta, thumbKey);
-    } catch {
-      await env.SHOTS!.delete(keys).catch(() => {});
+    } catch (e) {
+      console.error("image write failed:", e instanceof Error ? e.message : "unknown"); // the S3 status and code only, so an operator can see AccessDenied
+      await blobs!.delete(keys).catch(() => {});
       await store.deleteLetter(id);
       return null;
     }
@@ -478,7 +575,7 @@ async function bulk(req: Request, store: Store) {
 }
 
 /** Delete letters for good, rows and images; all ids must exist or nothing is deleted (404). */
-async function remove(req: Request, env: Env, store: Store) {
+async function remove(req: Request, blobs: BlobStore | null, store: Store) {
   let b: Row;
   try {
     b = await req.json();
@@ -492,19 +589,25 @@ async function remove(req: Request, env: Env, store: Store) {
   const uniq = [...new Set(ids as number[])];
   const r = await store.deleteLetters(uniq);
   if (r.n !== uniq.length) return fail(404, "some ids do not exist");
-  // After the rows are gone: an image that fails to delete here still expires with the 90-day bucket rule.
-  if (r.keys.length && env.SHOTS) await env.SHOTS.delete(r.keys).catch((e: unknown) => console.error("r2 delete failed:", e instanceof Error ? e.message : "unknown"));
+  // After the rows are gone: an image that fails to delete here still expires with the bucket rule (self-hosting.md, Image retention).
+  if (r.keys.length && blobs) await blobs.delete(r.keys).catch((e: unknown) => console.error("image delete failed:", e instanceof Error ? e.message : "unknown"));
   return json({ deleted: r.n, back_to_unread: r.freed });
 }
 
-async function addLetter(req: Request, env: Env, store: Store, L: Limits) {
-  const p = await parseLetter(req, env, L, fail);
+async function addLetter(req: Request, blobs: BlobStore | null, store: Store, L: Limits) {
+  const p = await parseLetter(req, blobs, L, fail, DEFAULT_SETTINGS.diagnostics); // the mailbox is not known yet
   if (p instanceof Response) return p;
   const slug = p.b.project;
   if (typeof slug !== "string") return fail(400, "project is required");
   const project = await store.projectBySlug(slug);
   if (!project) return fail(404, "unknown project");
-  const id = await saveLetter(env, store, project, p, "web", null);
+  if (p.b.fields != null) {
+    // The owner adds the letter by hand: the types and the form keys count, `required` and `allowAnonymous` do not.
+    const r = checkFields(p.b.fields, (await store.settings(slug))?.form.fields ?? [], null);
+    if ("error" in r) return fail(r.status, r.error);
+    p.f.fields = r.ok;
+  }
+  const id = await saveLetter(blobs, store, project, p, "web", null);
   return id === null ? fail(500, "could not store images") : json({ id }, 201);
 }
 
@@ -514,23 +617,23 @@ async function projects(store: Store) {
 }
 
 // Content never changes under a key, so the answer is cacheable by the owner's browser (private) and revalidates by ETag.
-async function stream(key: string, mime: string, req: Request, env: Env) {
-  if (!env.SHOTS) return fail(500, "misconfigured");
-  const obj = await env.SHOTS.get(key, { onlyIf: req.headers });
+async function stream(key: string, mime: string, req: Request, blobs: BlobStore | null) {
+  if (!blobs) return fail(500, "misconfigured");
+  const obj = await blobs.get(key, req.headers.get("if-none-match"));
   if (!obj) return fail(404, "not found");
   const h: Record<string, string> = { "content-type": mime, "cache-control": "private, max-age=86400, immutable", "x-content-type-options": "nosniff" };
-  if (obj.httpEtag) h.etag = obj.httpEtag;
-  return new Response(obj.body ?? null, { status: obj.body ? 200 : 304, headers: h });
+  if (obj.etag) h.etag = obj.etag;
+  return new Response(obj.notModified ? null : obj.body, { status: obj.notModified ? 304 : 200, headers: h });
 }
 
-async function attachment(id: number, position: number, req: Request, env: Env, store: Store) {
+async function attachment(id: number, position: number, req: Request, blobs: BlobStore | null, store: Store) {
   const row = await store.attachmentKey(id, position);
-  return row ? stream(row.r2_key, row.content_type, req, env) : fail(404, "no such attachment");
+  return row ? stream(row.r2_key, row.content_type, req, blobs) : fail(404, "no such attachment");
 }
 
-async function thumb(id: number, req: Request, env: Env, store: Store) {
+async function thumb(id: number, req: Request, blobs: BlobStore | null, store: Store) {
   const key = await store.thumbKey(id);
-  return key ? stream(key, "image/jpeg", req, env) : fail(404, "no thumb");
+  return key ? stream(key, "image/jpeg", req, blobs) : fail(404, "no thumb");
 }
 
 export const PAIR_MINUTES = 5;
@@ -586,6 +689,36 @@ async function patchProject(slug: string, req: Request, store: Store) {
   return row ? json(row) : fail(404, "unknown project");
 }
 
+const NO_STORE = { "cache-control": "no-store" };
+
+async function getSettings(slug: string, store: Store) {
+  const doc = await store.settings(slug);
+  return doc ? json(redactSettings(doc), 200, NO_STORE) : fail(404, "unknown project");
+}
+
+/** Replaces the whole document. A secret takes a new value, `{"set": true}` (keep) or null (clear); see lib/settings.ts. */
+async function putSettings(slug: string, req: Request, env: Env, store: Store) {
+  const current = await store.settings(slug);
+  if (!current) return fail(404, "unknown project");
+  const cl = req.headers.get("content-length");
+  if (cl !== null && Number(cl) > MAX_SETTINGS_BYTES) return fail(413, "body too large");
+  const raw = await req.text();
+  if (raw.length > MAX_SETTINGS_BYTES) return fail(413, "body too large");
+  let input: unknown;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return fail(400, "invalid json");
+  }
+  const checked = validateSettings(input, current);
+  if ("error" in checked) return fail(400, checked.error);
+  const doc = await sealSettings(checked.ok, env.SETTINGS_KEY);
+  if (!doc) return fail(400, "SETTINGS_KEY is not set");
+  // ponytail: read, check, write is not atomic; two owners saving at once means the last save wins.
+  await store.setSettings(slug, doc);
+  return json(redactSettings(doc), 200, NO_STORE);
+}
+
 async function createProject(req: Request, store: Store) {
   let b: Row;
   try {
@@ -605,21 +738,26 @@ async function createProject(req: Request, store: Store) {
   return json({ slug: b.slug, name: b.name, public_key: publicKey }, 201);
 }
 
-export async function route(req: Request, env: Env, wait: Deps["wait"] = () => {}): Promise<Response> {
+/** The core entry. Each host builds its Platform: without `wait`, the work that may follow the response is finished before the answer goes out. */
+export async function route(req: Request, env: Env, platform: Platform = CLOUDFLARE): Promise<Response> {
   const { pathname } = new URL(req.url);
-  // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit route carries them.
-  const submitting = isSubmit(pathname);
-  const cors = submitting ? CORS : {};
+  // A web page cannot read an answer that has no CORS headers (it sees "Failed to fetch"), so every answer of the submit and config routes carries them.
+  const posting = isPublic(pathname, "submit") || isPublic(pathname, "uploads");
+  const cors = posting ? CORS : isPublic(pathname, "config") ? CORS_GET : {};
   if (!env.DB && !env.DATABASE_URL) {
-    // /api/limits and the submit preflight need no database, so clients can use them even before the secrets are set.
+    // /api/limits and the preflights need no database, so clients can use them even before the secrets are set.
     const noDb = new Proxy({} as Store, { get: () => async () => { throw new Error("no database"); } });
-    const open = (pathname === "/api/limits" && req.method === "GET") || (submitting && req.method === "OPTIONS");
+    const open = (pathname === "/api/limits" && req.method === "GET") || ((posting || isPublic(pathname, "config")) && req.method === "OPTIONS");
     return open ? handle(req, env, noDb) : fail(500, "misconfigured", cors);
   }
+  const later: Promise<unknown>[] = [];
+  const wait = platform.wait ?? ((p: Promise<unknown>) => { later.push(p); });
   try {
     // A D1 binding wins over DATABASE_URL, so a deployment moves to D1 by adding the binding.
     const store = env.DB ? d1Store(env.DB) : pgStore(neon(env.DATABASE_URL!) as unknown as Sql);
-    return await handle(req, env, store, { wait, fetch: (...a) => fetch(...a) });
+    const res = await handle(req, env, store, { wait, fetch: (...a) => fetch(...a), platform });
+    await Promise.allSettled(later); // every caller of wait() catches its own errors
+    return res;
   } catch (e) {
     // Never log request bodies or keys; the message of a db error is enough.
     console.error("api error:", e instanceof Error ? e.message : "unknown");

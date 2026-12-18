@@ -17,7 +17,7 @@
   It also carries their last steps and the page's errors and failed requests.
 - **Testers need no account.** One script tag on a website, or one React provider in a React Native app.
 - **You stay in control.** An agent works only on the letters you marked Ready.
-- **Self-hosted, on free tiers.** Cloudflare Pages Functions, R2, and Cloudflare D1 or any Postgres such as Neon. Your data stays in your accounts.
+- **Self-hosted, on free tiers.** Cloudflare Pages Functions, R2, and Cloudflare D1 or any Postgres such as Neon. It also runs on Vercel, or on any machine with Node or Docker, with S3-compatible image storage. Your data stays in your accounts.
 
 ## How it works
 
@@ -100,7 +100,7 @@ Place order does nothing. The delivery time is cut off too.
 - Briefs in Markdown with your decision, earlier notes, duplicates and photos downloaded.
 
 **Self-hosted and private** ([self-hosting](docs/self-hosting.md), [security and privacy](docs/security-and-privacy.md))
-- Free tiers: Cloudflare Pages Functions, R2, and D1 or Postgres.
+- Free tiers: Cloudflare Pages Functions, R2, and D1 or Postgres. Other hosts: [Vercel](docs/hosting-vercel.md), or Node and Docker with S3-compatible storage, see [Choose a host](docs/self-hosting.md#choose-a-host).
 - Allowed origins per mailbox, and rate limits per device, IP and project.
 - EXIF and GPS removed from images, secret query values redacted, password and card fields masked.
 

@@ -1,7 +1,8 @@
 // Cloudflare D1 (SQLite) backend of the Store; the schema is db/d1/*.sql. Only the D1 API is used: prepare().bind(), all(), batch().
 // A batch runs in one transaction (SQLite has no data-modifying CTEs), and one statement binds at most 100 values,
 // so a list of ids goes in as one JSON string read with json_each.
-import { DbConflict, DbInvalid, collectImages, likeEscape, type Project, type Row, type Store } from "./store.ts";
+import { DbConflict, DbInvalid, collectImages, likeEscape, type Row, type Store } from "./store.ts";
+import { parseStored } from "./settings.ts";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** The time `ms` ago as the ISO text the columns hold; text order is time order. A negative `ms` is in the future. */
@@ -37,8 +38,8 @@ export function d1Store(db: D1Database): Store {
 
   return {
     async projectByKey(key) {
-      const r = await one("select id, slug, name, allowed_origins from projects where public_key = ?", key);
-      return r && ({ ...r, allowed_origins: JSON.parse(r.allowed_origins) } as Project);
+      const r = await one("select id, slug, name, allowed_origins, settings from projects where public_key = ?", key);
+      return r && { id: r.id, slug: r.slug, name: r.name, settings: parseStored(r.settings, JSON.parse(r.allowed_origins)) };
     },
     async projectBySlug(slug) {
       return (await one("select id, slug from projects where slug = ?", slug)) as { id: number; slug: string } | null;
@@ -52,16 +53,23 @@ export function d1Store(db: D1Database): Store {
       await run("insert into submit_log (project_id, reporter_hash, ip_hash) values (?, ?, ?)", projectId, reporter, ip);
     },
     async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
+      // The days come from the mailbox settings: a value that is not a number in range means the default (the bound seconds).
+      // The time is bound too, so the cutoffs follow the same clock as the code. Parentheses: in SQLite || binds tighter than *.
+      const before = (days: string, lo: number, hi: number) => `strftime('%Y-%m-%dT%H:%M:%fZ', ?, '-' || coalesce(case when json_type(p.settings, '$.privacy.${days}') in ('integer', 'real')
+        and json_extract(p.settings, '$.privacy.${days}') between ${lo} and ${hi} then json_extract(p.settings, '$.privacy.${days}') * 86400 end, ?) || ' seconds')`;
+      const now = new Date().toISOString();
       // One batch (one transaction): the keys are read before the delete (the attachment rows go with the letters).
-      const old = "select id from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < ? order by id limit ?";
-      const closed = [iso(closedAgeMs), limit];
+      const old = `select f.id from feedback f join projects p on p.id = f.project_id where f.status in ('done', 'wont_fix', 'duplicate')
+        and f.updated_at < ${before("closedLetterRetentionDays", 30, 730)} order by f.id limit ?`;
+      const closed = [now, closedAgeMs / 1000, limit];
       const [, keys, , rows] = await batch([
         st("delete from submit_log where created_at < ?", iso(logAgeMs)),
         st(`select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where f.id in (${old}) and f.images_purged_at is null
           union all select thumb_key from feedback where id in (${old}) and thumb_key is not null and images_purged_at is null`, ...closed, ...closed),
         st(`delete from feedback where id in (${old})`, ...closed),
         st(`select f.id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
-          where f.id in (select id from feedback where created_at < ? and images_purged_at is null and attachment_count > 0 order by id limit ?)`, iso(imageAgeMs), limit),
+          where f.id in (select f2.id from feedback f2 join projects p on p.id = f2.project_id where f2.created_at < ${before("imageRetentionDays", 1, 365)}
+            and f2.images_purged_at is null and f2.attachment_count > 0 order by f2.id limit ?)`, now, imageAgeMs / 1000, limit),
       ]);
       return collectImages(keys.results.map((r) => r.k), rows.results);
     },
@@ -69,10 +77,10 @@ export function d1Store(db: D1Database): Store {
       await run(`update feedback set images_purged_at = ${NOW} where id in (select value from json_each(?))`, JSON.stringify(ids));
     },
     async insertLetter(l) {
-      const r = await one(`insert into feedback (project_id, kind, text, text_lc, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail)
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id`,
+      const r = await one(`insert into feedback (project_id, kind, text, text_lc, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail, fields)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id`,
       l.project_id, l.kind, l.text, l.text.toLowerCase(), l.screen, l.app_version, l.build, l.platform, l.device, l.os, l.locale, l.url, l.reporter_hash, l.source,
-      l.logs ? JSON.stringify(l.logs) : null, l.marks ? JSON.stringify(l.marks) : null, l.trail ? JSON.stringify(l.trail) : null);
+      l.logs ? JSON.stringify(l.logs) : null, l.marks ? JSON.stringify(l.marks) : null, l.trail ? JSON.stringify(l.trail) : null, l.fields ? JSON.stringify(l.fields) : null);
       return r!.id;
     },
     async attachImages(id, images, thumbKey) {
@@ -123,16 +131,16 @@ export function d1Store(db: D1Database): Store {
     },
     async letter(id) {
       const [a, atts, dups, events] = await batch([
-        st(`select ${LETTER_COLUMNS}, f.logs, f.trail, f.marks, f.element from feedback f join projects p on p.id = f.project_id where f.id = ?`, id),
+        st(`select ${LETTER_COLUMNS}, f.logs, f.trail, f.marks, f.element, f.fields from feedback f join projects p on p.id = f.project_id where f.id = ?`, id),
         st("select position, kind, bytes, content_type from attachments where feedback_id = ? order by position", id),
         // the first line of the text, at most 200 characters
         st("select id, substr(substr(text, 1, instr(text || char(10), char(10)) - 1), 1, 200) as text, attachment_count from feedback where duplicate_of = ? order by id", id),
         st("select id, at, actor, status, note, agent_note, facts from (select * from feedback_events where feedback_id = ? order by id desc limit 200) order by id", id),
       ]);
       if (!a.results.length) return null;
-      const { logs, trail, marks, element, ...rest } = a.results[0];
+      const { logs, trail, marks, element, fields, ...rest } = a.results[0];
       return {
-        ...asLetter(rest), logs: parse(logs), trail: parse(trail),
+        ...asLetter(rest), logs: parse(logs), trail: parse(trail), fields: parse(fields),
         marks: parse(marks) ?? (element ? [{ ...JSON.parse(element), type: "element" }] : null),
         attachments: atts.results, duplicates: dups.results,
         events: events.results.map((e) => ({ ...e, facts: e.facts === null ? null : !!e.facts })),
@@ -239,8 +247,18 @@ export function d1Store(db: D1Database): Store {
       return (await all("delete from devices where id = ? returning id", id)).length > 0;
     },
     async setOrigins(slug, origins) {
-      const r = await one("update projects set allowed_origins = ? where slug = ? returning slug, name, public_key, allowed_origins, created_at", JSON.stringify(origins), slug);
+      const list = JSON.stringify(origins);
+      const r = await one(`update projects set allowed_origins = ?,
+          settings = json_set(settings, '$.access', json_patch(coalesce(json_extract(settings, '$.access'), '{}'), json_object('allowedOrigins', json(?))))
+        where slug = ? returning slug, name, public_key, allowed_origins, created_at`, list, list, slug);
       return r && { ...r, allowed_origins: JSON.parse(r.allowed_origins) };
+    },
+    async settings(slug) {
+      const r = await one("select allowed_origins, settings from projects where slug = ?", slug);
+      return r && parseStored(r.settings, JSON.parse(r.allowed_origins));
+    },
+    async setSettings(slug, doc) {
+      return (await all("update projects set settings = ?, allowed_origins = ? where slug = ? returning id", JSON.stringify(doc), JSON.stringify(doc.access.allowedOrigins), slug)).length > 0;
     },
     async createProject(slug, name, publicKey) {
       await run("insert into projects (slug, name, public_key) values (?, ?, ?)", slug, name, publicKey);

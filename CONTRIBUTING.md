@@ -47,10 +47,15 @@ Never commit secrets: `.env*` and `.dev.vars` are git-ignored.
 
 ## 4. Repo map
 
-- `functions/api/[[path]].ts` - the Pages Function entry, one line.
-- `lib/api.ts` - all handlers and validation. They take a `Store` and an R2-like binding, so tests run in process with a `Map` for R2.
+- `functions/api/[[path]].ts` - the Cloudflare Pages Function entry, one line.
+- `api/index.ts` and `vercel.json` - the Vercel entry, and the headers and routes of Vercel.
+- `server/node.ts` - the Node entry: `node:http`, the dashboard files, `/api/*`, a SQLite file or Neon. `Dockerfile` runs it.
+- `lib/api.ts` - all handlers and validation, and `route(request, env, platform)`. They take a `Store` and a `BlobStore`, so tests run in process with a `Map` for the images.
+- `lib/blob.ts`, `lib/sigv4.ts` - the `BlobStore` interface for images: the R2 binding, and any S3-compatible service through a Web Crypto SigV4 signer. `lib/platform.ts` and `lib/ip.ts` - what each host gives `route()`, and the client address.
+- `lib/d1-sqlite.ts` - D1 on `node:sqlite`, for the Node entry and the tests.
 - `lib/store.ts` - the `Store` interface: every database operation. `lib/store-pg.ts` implements it for Postgres and `lib/store-d1.ts` for Cloudflare D1.
 - `lib/limits.ts`, `lib/jpeg.ts` - limit parsing and the JPEG metadata stripper, both pure.
+- `lib/uploads.ts` - direct upload: the checks of `POST /api/uploads`, the presigned URLs, and the claim of the staging objects by a submit.
 - `db/migrations/` - Postgres migrations, applied in order by `pnpm db:migrate`.
 - `db/d1/` - D1 migrations, applied in order by `wrangler d1 migrations apply`.
 - `public/` - the dashboard (static, strict CSP).

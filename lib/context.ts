@@ -5,7 +5,12 @@
 export const LOG_KINDS = ["error", "rejection", "console", "resource", "request"] as const;
 export type Log = {
   kind: (typeof LOG_KINDS)[number]; message: string; source?: string; method?: string; url?: string; status?: number; seconds_before: number;
+  /** Requests only: how long the answer took, and the id the server gave it (a response header such as x-request-id). */
+  duration_ms?: number; request_id?: string;
 };
+/** The two diagnostics settings (lib/settings.ts) and the kinds each one covers: console (what the page threw or logged), network (what failed to load). */
+export const LOG_GROUPS = { error: "console", rejection: "console", console: "console", resource: "network", request: "network" } as const;
+export type LogCaps = Record<"console" | "network", { enabled: boolean; max: number }>;
 /** A part of the page the tester marked: an element they clicked, or an area they dragged (its selector is the smallest element around it). */
 export type Mark = { type: "element" | "area"; selector: string; html?: string; text?: string; style?: string; rect?: { x: number; y: number; w: number; h: number } };
 
@@ -13,7 +18,6 @@ export type Mark = { type: "element" | "area"; selector: string; html?: string; 
 export const STEP_KINDS = ["load", "navigate", "click", "change"] as const;
 export type Step = { kind: (typeof STEP_KINDS)[number]; name?: string; text?: string; url?: string; seconds_before: number };
 
-const MAX_LOGS = 20;
 export const MAX_MARKS = 9;
 const MAX_TRAIL = 10;
 
@@ -38,24 +42,33 @@ const cut = (v: unknown, max: number) => {
 };
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Valid entries only, newest last, at most 20; null when nothing valid is left. */
-export function cleanLogs(v: unknown): Log[] | null {
+const REQUEST_ID = /^[\w.:/+=-]{1,100}$/;
+
+/** Valid entries only, oldest first, of each group the newest `max` (none when it is off); null when nothing valid is left. */
+export function cleanLogs(v: unknown, caps: LogCaps): Log[] | null {
   if (!Array.isArray(v)) return null;
+  const left = { console: caps.console.enabled ? caps.console.max : 0, network: caps.network.enabled ? caps.network.max : 0 };
   const out: Log[] = [];
-  for (const x of v.slice(-MAX_LOGS)) {
+  for (let i = v.length - 1; i >= 0 && (left.console > 0 || left.network > 0); i--) { // newest first, so the cap keeps the newest
+    const x = v[i];
     if (!isObj(x) || !LOG_KINDS.includes(x.kind as Log["kind"])) continue;
+    const group = LOG_GROUPS[x.kind as Log["kind"]];
+    if (left[group] <= 0) continue;
     const message = cut(x.message, 300) ?? (x.kind === "request" ? "" : undefined);
     const seconds = Number(x.seconds_before);
     if (message === undefined || !Number.isFinite(seconds) || seconds < 0) continue;
     const e: Log = { kind: x.kind as Log["kind"], message, seconds_before: Math.min(86_400, Math.round(seconds)) };
-    const source = cut(x.source, 300), url = cut(x.url, 500), method = cut(x.method, 10);
+    const source = cut(x.source, 300), url = cut(x.url, 500), method = cut(x.method, 10), id = cut(x.request_id, 100);
     if (source) e.source = source;
     if (url) e.url = url;
     if (method && /^[A-Za-z]+$/.test(method)) e.method = method.toUpperCase();
     if (Number.isInteger(x.status) && (x.status as number) >= 0 && (x.status as number) <= 999) e.status = x.status as number;
+    if (Number.isInteger(x.duration_ms) && (x.duration_ms as number) >= 0) e.duration_ms = Math.min(3_600_000, x.duration_ms as number);
+    if (id && REQUEST_ID.test(id)) e.request_id = id;
+    left[group]--;
     out.push(e);
   }
-  return out.length ? out : null;
+  return out.length ? out.reverse() : null;
 }
 
 const coord = (v: unknown, min: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(100_000, Math.max(min, Math.round(v))) : null);

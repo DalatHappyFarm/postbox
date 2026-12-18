@@ -1,5 +1,6 @@
 // Postgres backend of the Store (Neon over HTTP; PGlite in tests). `sql` is a tagged template with Postgres syntax.
 import { DbConflict, DbInvalid, collectImages, likeEscape, type Row, type Store } from "./store.ts";
+import { parseStored } from "./settings.ts";
 
 export type Sql = (s: TemplateStringsArray, ...v: unknown[]) => Promise<Row[]>;
 
@@ -18,8 +19,8 @@ export function pgStore(raw: Sql): Store {
 
   return {
     async projectByKey(key) {
-      const [row] = await sql`select id::int as id, slug, name, allowed_origins from projects where public_key = ${key}`;
-      return (row as any) ?? null;
+      const [row] = await sql`select id::int as id, slug, name, allowed_origins, settings from projects where public_key = ${key}`;
+      return row ? { id: row.id, slug: row.slug, name: row.name, settings: parseStored(row.settings, row.allowed_origins) } : null;
     },
     async projectBySlug(slug) {
       const [row] = await sql`select id::int as id, slug from projects where slug = ${slug}`;
@@ -36,16 +37,21 @@ export function pgStore(raw: Sql): Store {
     },
     async prune({ logAgeMs, closedAgeMs, imageAgeMs, limit }) {
       await sql`delete from submit_log where created_at < now() - make_interval(secs => ${secs(logAgeMs)}::float8)`;
+      // The days come from the mailbox settings: the strict, silent jsonpath filter yields a value only for a number in range (not for "30" or [30]), so a bad one means the default.
       // One statement: the keys are read from the same snapshot as the delete (the attachment rows go with the letters).
       const [closed] = await sql`with old as (
-          select id, thumb_key from feedback where status in ('done', 'wont_fix', 'duplicate') and updated_at < now() - make_interval(secs => ${secs(closedAgeMs)}::float8)
-          order by id limit ${limit}),
+          select f.id, f.thumb_key from feedback f join projects p on p.id = f.project_id
+          where f.status in ('done', 'wont_fix', 'duplicate')
+            and f.updated_at < now() - make_interval(secs => coalesce(jsonb_path_query_first(p.settings, 'strict $.privacy.closedLetterRetentionDays ? (@ >= 30 && @ <= 730)', '{}', true)::float8 * 86400, ${secs(closedAgeMs)}::float8))
+          order by f.id limit ${limit}),
         keys as (select a.r2_key as k from attachments a join feedback f on f.id = a.feedback_id where a.feedback_id in (select id from old) and f.images_purged_at is null
           union all select thumb_key from feedback where id in (select id from old) and thumb_key is not null and images_purged_at is null),
         gone as (delete from feedback where id in (select id from old) returning 1)
         select coalesce((select json_agg(k) from keys), '[]'::json) as keys`;
       const rows = await sql`select f.id::int as id, f.thumb_key, a.r2_key from feedback f left join attachments a on a.feedback_id = f.id
-        where f.id in (select id from feedback where created_at < now() - make_interval(secs => ${secs(imageAgeMs)}::float8) and images_purged_at is null and attachment_count > 0 order by id limit ${limit})`;
+        where f.id in (select f2.id from feedback f2 join projects p on p.id = f2.project_id
+          where f2.created_at < now() - make_interval(secs => coalesce(jsonb_path_query_first(p.settings, 'strict $.privacy.imageRetentionDays ? (@ >= 1 && @ <= 365)', '{}', true)::float8 * 86400, ${secs(imageAgeMs)}::float8))
+            and f2.images_purged_at is null and f2.attachment_count > 0 order by f2.id limit ${limit})`;
       return collectImages(closed.keys, rows);
     },
     async markPurged(ids) {
@@ -53,9 +59,9 @@ export function pgStore(raw: Sql): Store {
     },
     async insertLetter(l) {
       const [row] = await sql`
-        insert into feedback (project_id, kind, text, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail)
+        insert into feedback (project_id, kind, text, screen, app_version, build, platform, device, os, locale, url, reporter_hash, source, logs, marks, trail, fields)
         values (${l.project_id}, ${l.kind}, ${l.text}, ${l.screen}, ${l.app_version}, ${l.build}, ${l.platform}, ${l.device}, ${l.os}, ${l.locale}, ${l.url}, ${l.reporter_hash}, ${l.source},
-          ${l.logs ? JSON.stringify(l.logs) : null}::jsonb, ${l.marks ? JSON.stringify(l.marks) : null}::jsonb, ${l.trail ? JSON.stringify(l.trail) : null}::jsonb)
+          ${l.logs ? JSON.stringify(l.logs) : null}::jsonb, ${l.marks ? JSON.stringify(l.marks) : null}::jsonb, ${l.trail ? JSON.stringify(l.trail) : null}::jsonb, ${l.fields ? JSON.stringify(l.fields) : null}::jsonb)
         returning id::int as id`;
       return row.id;
     },
@@ -110,7 +116,7 @@ export function pgStore(raw: Sql): Store {
       return { rows, counts: counts && { status: counts[0] as any, screen: counts[1] as any } };
     },
     async letter(id) {
-      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail,
+      const [row] = await sql`select f.id::int as id, p.slug as project, f.kind, f.text, f.status, f.note, f.agent_note, f.facts_confirmed, f.priority::int as priority, f.labels, f.duplicate_of::int as duplicate_of, f.source, f.screen, f.app_version, f.build, f.platform, f.device, f.os, f.locale, f.url, f.attachment_count::int as attachment_count, (f.thumb_key is not null) as has_thumb, f.created_at, f.updated_at, f.logs, f.trail, f.fields,
         coalesce(f.marks, case when f.element is not null then jsonb_build_array(f.element || '{"type": "element"}') end) as marks,
         coalesce((select json_agg(json_build_object('position', a.position, 'kind', a.kind, 'bytes', a.bytes, 'content_type', a.content_type) order by a.position) from attachments a where a.feedback_id = f.id), '[]'::json) as attachments,
         coalesce((select json_agg(json_build_object('id', d.id::int, 'text', left(split_part(d.text, E'\n', 1), 200), 'attachment_count', d.attachment_count::int) order by d.id) from feedback d where d.duplicate_of = f.id), '[]'::json) as duplicates,
@@ -231,9 +237,21 @@ export function pgStore(raw: Sql): Store {
       return (await sql`delete from devices where id = ${id} returning id`).length > 0;
     },
     async setOrigins(slug, origins) {
-      const [row] = await sql`update projects set allowed_origins = array(select jsonb_array_elements_text(${JSON.stringify(origins)}::jsonb))
+      const list = JSON.stringify(origins);
+      const [row] = await sql`update projects set allowed_origins = array(select jsonb_array_elements_text(${list}::jsonb)),
+          settings = jsonb_set(settings, '{access}', coalesce(settings -> 'access', '{}'::jsonb) || jsonb_build_object('allowedOrigins', ${list}::jsonb))
         where slug = ${slug} returning slug, name, public_key, allowed_origins, created_at`;
       return row ?? null;
+    },
+    async settings(slug) {
+      const [row] = await sql`select allowed_origins, settings from projects where slug = ${slug}`;
+      return row ? parseStored(row.settings, row.allowed_origins) : null;
+    },
+    async setSettings(slug, doc) {
+      const rows = await sql`update projects set settings = ${JSON.stringify(doc)}::jsonb,
+          allowed_origins = array(select jsonb_array_elements_text(${JSON.stringify(doc.access.allowedOrigins)}::jsonb))
+        where slug = ${slug} returning id`;
+      return rows.length > 0;
     },
     async createProject(slug, name, publicKey) {
       await sql`insert into projects (slug, name, public_key) values (${slug}, ${name}, ${publicKey})`;

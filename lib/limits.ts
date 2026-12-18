@@ -27,3 +27,11 @@ export function readLimits(env: Record<string, unknown>): Limits {
   }
   return out;
 }
+
+/** The 413 message for images that break a limit, or null. `sizes` and `count` are for the images without the thumb. */
+export const tooBig = (count: number, sizes: number[], thumb: number, L: Limits): string | null =>
+  count > L.MAX_ATTACHMENTS ? "too many images"
+  : sizes.some((n) => n > L.MAX_IMAGE_BYTES) ? "image too large"
+  : sizes.reduce((a, n) => a + n, 0) > L.MAX_TOTAL_BYTES ? "images too large together"
+  : thumb > L.MAX_THUMB_BYTES ? "thumb too large"
+  : null;

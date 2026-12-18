@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { route } from "../lib/api.ts";
-import { openD1 } from "./d1-shim.ts";
+import type { Platform } from "../lib/platform.ts";
+import { openD1 } from "../lib/d1-sqlite.ts";
 import { TOKEN } from "./helpers.ts";
 
 const auth = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
@@ -61,5 +62,57 @@ describe("route: every answer of the submit route carries the CORS headers of th
       expect((await route(req(path, { headers: auth }), env)).headers.get("access-control-allow-origin")).toBeNull();
     }
     vi.restoreAllMocks();
+  });
+});
+
+// A letter starts a Telegram message after the response. The tests slow the message down to see when route() waits for it.
+describe("route: work after the response", () => {
+  const send = async (platform?: Platform) => {
+    const env = { DB: openD1().d1, ADMIN_TOKEN: TOKEN, TELEGRAM_BOT_TOKEN: "test-bot-token", TELEGRAM_CHAT_ID: "42" };
+    const created = await route(req("/api/projects", { method: "POST", headers: auth, body: JSON.stringify({ slug: "edge", name: "Edge" }) }), env);
+    const { public_key } = (await created.json()) as { public_key: string };
+    const body = JSON.stringify({ text: "hello" });
+    const headers = { "x-project-key": public_key, "content-type": "application/json", "content-length": String(body.length), "cf-connecting-ip": "1.1.1.1" };
+    return route(req("/api/submit", { method: "POST", headers, body }), env, platform);
+  };
+  const slowTelegram = (fail = false) => {
+    const state = { finished: 0 };
+    vi.stubGlobal("fetch", async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      if (fail) throw new Error("telegram down");
+      state.finished++;
+      return Response.json({ ok: true });
+    });
+    return state;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("with a platform.wait, the answer goes out first and the work is handed to wait", async () => {
+    const tg = slowTelegram();
+    const waited: Promise<unknown>[] = [];
+    expect((await send({ name: "node", wait: (p) => { waited.push(p); } })).status).toBe(201);
+    expect([tg.finished, waited.length]).toEqual([0, 1]);
+    await Promise.all(waited);
+    expect(tg.finished).toBe(1);
+  });
+
+  it("without platform.wait, the work is finished before the answer", async () => {
+    const tg = slowTelegram();
+    expect((await send({ name: "vercel" })).status).toBe(201);
+    expect(tg.finished).toBe(1);
+  });
+
+  it("the default platform is Cloudflare: no wait, and the address comes from cf-connecting-ip", async () => {
+    const tg = slowTelegram();
+    expect((await send()).status).toBe(201);
+    expect(tg.finished).toBe(1);
+  });
+
+  it("a failed job does not change the answer, and its message is logged without details", async () => {
+    slowTelegram(true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await send({ name: "vercel" })).status).toBe(201);
+    expect(log).toHaveBeenCalledWith("notify failed:", "instance telegram: request failed"); // the channel id and a fixed message: never the cause
+    log.mockRestore();
   });
 });

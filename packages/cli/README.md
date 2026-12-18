@@ -32,10 +32,14 @@ postbox --help                        # the usage; also -h, exit code 0
 postbox project add my-app "My App"   # prints the public key (pbk_...) for the app
 postbox project snippet my-site       # the <script> tag that puts the web widget on a site
 postbox project origins my-site https://shop.com "https://*.shop.com" "http://localhost:*"   # only these websites may send with the key; no origins prints the list, --any clears it
+postbox settings get my-site [--json]   # the settings of a mailbox as path = value lines (--json: the document); a secret shows (set) or (not set), never its value (admin token only)
+postbox settings set my-site privacy.imageRetentionDays 30   # change one setting; the value is JSON when it parses, else text (admin token only)
+postbox settings export my-site [settings.json]   # the settings document as JSON, on stdout or in a file (admin token only)
+postbox settings import my-site settings.json     # replace all settings with the file (admin token only)
 postbox telegram connect              # decide letters from Telegram: replies and buttons reach this Postbox
 postbox queue [--project slug] [--json]     # letters in Ready, highest priority then oldest
 postbox claim 42 [--json]             # Ready -> In progress in one step on the server, then prints the brief; refused (exit 3) if the letter is not Ready (or another agent took it)
-postbox brief 42 43 [--json]          # markdown brief per letter: decision (with the line on whether the owner confirmed the facts in the letter), agent's note, duplicates folded in, every photo downloaded to the temp dir (an image deleted after 90 days is listed as gone)
+postbox brief 42 43 [--json]          # markdown brief per letter: decision (with the line on whether the owner confirmed the facts in the letter), agent's note, duplicates folded in, every photo downloaded to the temp dir (an image deleted after the mailbox's image retention is listed as gone)
 postbox show 42 [--json]              # one brief; --json is the raw letter
 postbox list [--project slug] [--status new,ready] [--kind k] [--priority 0-3|none] [--label l] [--screen s] [--source app|web] [--q text] [--sort new|old|priority] [--json]
 postbox add --project my-app --text "..." [--kind bug] [--screen Home] [--photo a.png --photo b.jpg]   # add a letter from the terminal

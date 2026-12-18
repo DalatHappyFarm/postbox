@@ -8,12 +8,15 @@ The index of all Postbox docs.
 
 | Doc | What it covers |
 |---|---|
-| [Self-hosting](self-hosting.md) | Setup, configuration, limits, CI deploy, local development, image retention, updating |
+| [Self-hosting](self-hosting.md) | Choose a host (Cloudflare, Vercel, Node or Docker), database and image storage, setup, configuration, limits, CI deploy, local development, image retention, updating |
+| [Postbox on Vercel](hosting-vercel.md) | Vercel, Neon and AWS S3 step by step, with an IAM role for Vercel OIDC |
 | [Web widget](web-widget.md) | The script tag, attributes, tester mode, what is sent, marks, redaction, CSP |
 | [React Native kit](../packages/react-native/README.md) | Install, props, the floating button, what is sent |
 | [CLI](cli.md) | Install, config and every `postbox` command |
 | [Agent guide](agent-guide.md) | The loop and the rules for a coding agent, the brief format and the `--json` shapes |
+| [Notifications](notifications.md) | Telegram, Slack and webhook channels for each mailbox, the quiet spell, the signed webhook event |
 | [Telegram](telegram.md) | Notifications, deciding letters from the chat, setup |
+| [Mailbox settings](settings.md) | Every setting of a mailbox, its default and limit, the three layers and the secrets |
 
 ## Reference
 
@@ -36,7 +39,7 @@ Read them before you change the area they cover.
 
 ## Roadmap
 
-- Webhooks on new letters and on Ready, so an agent can start without being asked.
+- Webhooks on Ready, so an agent can start without being asked (new letters have a webhook channel now, see [Notifications](notifications.md)).
 - Triage help: duplicates, severity, screen hints.
 - Postbox on its own domain and a one-command deploy.
 

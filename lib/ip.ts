@@ -1,3 +1,22 @@
+import type { Platform } from "./platform.ts";
+
+// Where each host puts the caller's address. Node has no header: it uses the TCP peer, unless CLIENT_IP_HEADER names one (behind a proxy).
+const DEFAULT_HEADER = { cloudflare: "cf-connecting-ip", vercel: "x-real-ip", node: "" } as const;
+
+/** The caller's address as text, or "unknown". `setting` is CLIENT_IP_HEADER. Only set it to a header that your own proxy writes: a client can send any other. */
+export function clientIp(headers: Headers, platform: Platform, setting?: string): string {
+  const name = setting?.trim().toLowerCase() || DEFAULT_HEADER[platform.name];
+  let raw = name ? headers.get(name) : platform.remoteAddress;
+  if (name === "x-forwarded-for") raw = raw?.split(",").pop() ?? null; // each proxy appends: the right-most address is the one that the nearest proxy saw
+  const ip = raw?.trim();
+  return ip && isIp(ip) ? ip : "unknown";
+}
+
+function isIp(ip: string): boolean {
+  if (!ip.includes(":")) return /^(\d{1,3})(\.\d{1,3}){3}$/.test(ip) && ip.split(".").every((x) => Number(x) <= 255);
+  return hextets(ip.toLowerCase().split("%")[0]) !== null;
+}
+
 /** The rate-limit key of a caller. IPv4 stays as it is, and so does an IPv4-mapped IPv6 address (as IPv4). Other IPv6 addresses become their /64, because one subscriber owns a whole /64. */
 export function ipGroup(ip: string): string {
   if (!ip.includes(":")) return ip;

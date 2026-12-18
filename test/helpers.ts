@@ -4,7 +4,7 @@ import { handle, type Deps, type Env, type R2 } from "../lib/api.ts";
 import { d1Store } from "../lib/store-d1.ts";
 import { pgStore, type Sql } from "../lib/store-pg.ts";
 import type { Row, Store } from "../lib/store.ts";
-import { openD1 } from "./d1-shim.ts";
+import { openD1 } from "../lib/d1-sqlite.ts";
 
 export const TOKEN = "test-admin-token";
 
@@ -90,11 +90,11 @@ export async function setup() {
   const env: Env = { DATABASE_URL: "x", ADMIN_TOKEN: TOKEN, SHOTS: shots };
   /** Work handed to waitUntil (notifications); `settle()` waits for it. Outgoing fetches go to `sent` and answer `reply`. */
   const pending: Promise<unknown>[] = [];
-  const sent: { url: string; body: any }[] = [];
-  const net = { reply: () => Response.json({ ok: true }) };
+  const sent: { url: string; body: any; init: RequestInit }[] = [];
+  const net = { reply: (_url: string, _init: RequestInit): Response | Promise<Response> => Response.json({ ok: true }) };
   const deps: Deps = {
     wait: (p) => { pending.push(p); },
-    fetch: (async (url: string, init: RequestInit) => { sent.push({ url, body: JSON.parse(String(init.body)) }); return net.reply(); }) as typeof fetch,
+    fetch: (async (url: string, init: RequestInit) => { sent.push({ url, body: JSON.parse(String(init.body)), init }); return net.reply(url, init); }) as typeof fetch,
   };
   const settle = () => Promise.all(pending.splice(0));
   const call = (path: string, init: RequestInit = {}, e: Env = env) => handle(new Request("https://hub.test" + path, init), e, dbStore, deps);

@@ -2,6 +2,7 @@
 // lib/store-pg.ts (Postgres, Neon) and lib/store-d1.ts (Cloudflare D1). Rows serialize to the same JSON on both: timestamps as
 // ISO text with milliseconds (`2026-12-03T01:02:03.456Z`), ids as numbers, flags as booleans, arrays and objects parsed.
 import type { Log, Mark, Step } from "./context.ts";
+import type { Settings } from "./settings.ts";
 
 export type Row = Record<string, any>;
 
@@ -10,11 +11,14 @@ export class DbConflict extends Error {}
 /** A check constraint or a trigger refused the value (too many labels, a duplicate in another project). */
 export class DbInvalid extends Error {}
 
-export type Project = { id: number; slug: string; name: string; allowed_origins: string[] };
+/** `settings` is parsed, with the defaults filled in (lib/settings.ts). */
+export type Project = { id: number; slug: string; name: string; settings: Settings };
 export type LetterInsert = {
   project_id: number; kind: string; text: string; screen: string | null; app_version: string | null; build: string | null; platform: string | null;
   device: string | null; os: string | null; locale: string | null; url: string | null; reporter_hash: string | null; source: "app" | "web";
   logs: Log[] | null; marks: Mark[] | null; trail: Step[] | null;
+  /** The reporter and context values by form field key (lib/api.ts checks them against the mailbox form). */
+  fields: Record<string, string> | null;
 };
 export type AttachmentInsert = { position: number; kind: string; r2_key: string; bytes: number; content_type: string };
 /** Filters of the list. `priority` is "0" to "3" or "none"; the cursor is the last row of the previous page (`priority` only for sort=priority, 4 stands for not set). */
@@ -39,7 +43,8 @@ export type Store = {
   logSubmit(projectId: number, reporter: string, ip: string): Promise<void>;
   /**
    * Housekeeping, at most `limit` letters per kind of work: drops submit log rows older than `logAgeMs`, deletes closed letters not
-   * touched for `closedAgeMs`, and picks letters older than `imageAgeMs` whose images are not deleted yet. `keys` are the R2 objects
+   * touched for the closedLetterRetentionDays of their mailbox, and picks letters older than its imageRetentionDays whose images are not
+   * deleted yet. `closedAgeMs` and `imageAgeMs` are the ages for a mailbox whose settings hold no valid value. `keys` are the R2 objects
    * to delete; `purged` are the picked letters, to hand to `markPurged` once that delete worked.
    */
   prune(p: { logAgeMs: number; closedAgeMs: number; imageAgeMs: number; limit: number }): Promise<{ keys: string[]; purged: number[] }>;
@@ -51,7 +56,7 @@ export type Store = {
   deleteLetter(id: number): Promise<void>;
   /** One page of letters (`limit` rows as given) and, when asked, the facet counts of the same project, kind and search. */
   list(q: ListQuery, withCounts: boolean): Promise<{ rows: Row[]; counts: Counts | null }>;
-  /** The full letter with marks, logs, trail, attachments, its duplicates and its `events` (the thread, oldest first, the last 200); null when it does not exist. */
+  /** The full letter with marks, logs, trail, `fields`, attachments, its duplicates and its `events` (the thread, oldest first, the last 200); null when it does not exist. */
   letter(id: number): Promise<Row | null>;
   /** What the duplicate rules need: the letter, the one it would point at, and whether others already point at the letter. */
   duplicateCheck(id: number, target: number): Promise<{ me: Row | null; target: Row | null; meHasDups: boolean }>;
@@ -80,7 +85,12 @@ export type Store = {
   devices(): Promise<Row[]>;
   /** Signs the phone out; false when it does not exist. */
   deleteDevice(id: number): Promise<boolean>;
+  /** Writes the allowed_origins column and settings.access.allowedOrigins together. */
   setOrigins(slug: string, origins: string[]): Promise<Row | null>;
+  /** The mailbox's settings as stored (secrets still sealed), defaults filled in; null when the mailbox does not exist. */
+  settings(slug: string): Promise<Settings | null>;
+  /** Replaces the document, and the allowed_origins column with its origins; false when the mailbox does not exist. */
+  setSettings(slug: string, doc: Settings): Promise<boolean>;
   /** Throws DbConflict when the slug exists. */
   createProject(slug: string, name: string, publicKey: string): Promise<void>;
   /** Takes the notification slot of a mailbox when none was taken in the last `quietMs`. */
