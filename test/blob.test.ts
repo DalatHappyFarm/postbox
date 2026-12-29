@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { blobStore, r2Store, s3Store, webIdentityCredentials, type CredentialCache, type R2 } from "../lib/blob.ts";
+import { API_KEY, CLOUD, fakeCloudinary, SECRET } from "./fake-cloudinary.ts";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 /** A fetch that records each call and answers with `answer`. */
@@ -267,5 +268,121 @@ describe("web identity", () => {
     const { f, calls } = fakeFetch();
     await expect(blobStore(env, { fetch: f })!.put("k", Uint8Array.of(1), "image/png")).rejects.toThrow("no OIDC token from the host");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("cloudinaryStore", () => {
+  const env = { STORAGE: "cloudinary", CLOUDINARY_CLOUD_NAME: CLOUD, CLOUDINARY_API_KEY: API_KEY, CLOUDINARY_API_SECRET: SECRET };
+  const setup = () => {
+    const fake = fakeCloudinary();
+    return { ...fake, store: blobStore(env, { fetch: fake.f })! };
+  };
+  const text = async (o: { body: ReadableStream | null } | null) => new Response(o?.body).text();
+  const bytes = new TextEncoder().encode("image bytes");
+
+  it("put then get gives the same bytes back, and a key that differs only in its extension is another asset", async () => {
+    const { store, assets } = setup();
+    await store.put("demo/1/0.png", bytes, "image/png");
+    await store.put("demo/1/0.jpg", Uint8Array.of(1), "image/jpeg");
+    expect([...assets.keys()]).toEqual(["authenticated/demo/1/0.png", "authenticated/demo/1/0.jpg"]);
+    const o = await store.get("demo/1/0.png");
+    expect([o?.notModified, await text(o)]).toEqual([false, "image bytes"]);
+    expect(o?.etag).toBeTruthy();
+  });
+
+  it("signs as the official Cloudinary SDK does (vectors from its Python package)", async () => {
+    const { f, calls } = fakeFetch();
+    const store = blobStore(env, { fetch: f, now: () => 1797502830_000 })!;
+    await store.put("demo/1/0.png", bytes, "image/png");
+    expect((calls[0].body as FormData).get("signature")).toBe("2d86e83ff0564ee3b8c96f0ab6c5adcf2bbbc5e2");
+    await store.get("demo/1/0.png");
+    expect(calls[1].url).toBe("https://res.cloudinary.com/demo-cloud/image/authenticated/s--_WtbysAQ--/v1/demo/1/0.png.png");
+  });
+
+  it("get with the ETag is a 304 with no body, and a missing key is null", async () => {
+    const { store } = setup();
+    await store.put("demo/1/0.png", bytes, "image/png");
+    const etag = (await store.get("demo/1/0.png"))!.etag!;
+    expect(await store.get("demo/1/0.png", etag)).toEqual({ body: null, etag, notModified: true });
+    expect(await store.get("demo/1/9.png")).toBeNull();
+  });
+
+  it("a failed put or get throws with the status only", async () => {
+    const { store, state } = setup();
+    state.failPuts = state.failGets = true;
+    await expect(store.put("k.png", bytes, "image/png")).rejects.toThrow("cloudinary put failed: 500");
+    await expect(store.get("k.png")).rejects.toThrow("cloudinary get failed: 500");
+  });
+
+  // A signature covers the raw key, the URL carries it encoded. A key needing encoding would make the two
+  // disagree and every read would 404 with no sign of why, so put and get refuse it instead.
+  it("a key that signing cannot carry is refused, not silently broken", async () => {
+    const { store, assets } = setup();
+    for (const key of ["a b/0.png", "a?b/0.png", "a#b/0.png", "sl ug/1/0.png"]) {
+      await expect(store.put(key, bytes, "image/png")).rejects.toThrow("signing cannot carry");
+      await expect(store.get(key)).rejects.toThrow("signing cannot carry");
+    }
+    expect(assets.size).toBe(0); // it refused before it called Cloudinary
+    await store.put("slug/1/0.png", bytes, "image/png");
+    expect([...assets.keys()]).toEqual(["authenticated/slug/1/0.png"]);
+  });
+
+  it("delete removes several keys, in calls of at most 100 ids, and a missing key is fine", async () => {
+    const { store, assets, f } = setup();
+    const keys = Array.from({ length: 230 }, (_, i) => `demo/${i}/0.png`);
+    for (const k of keys.slice(0, 3)) await store.put(k, bytes, "image/png");
+    const spy = vi.fn(f);
+    await blobStore(env, { fetch: spy })!.delete(keys); // the fake refuses more than 100 ids
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(assets.size).toBe(0);
+    await store.delete(["demo/1/0.png"]); // already gone
+    await store.delete([]);
+  });
+
+  it("delete throws when Cloudinary refuses the call", async () => {
+    const { f } = fakeFetch(() => new Response("{}", { status: 420 }));
+    await expect(blobStore(env, { fetch: f })!.delete(["k.png"])).rejects.toThrow("cloudinary delete failed: 420");
+  });
+
+  // This proves the upload asks for a private delivery type. That Cloudinary enforces the type is its documented rule, which the fake copies.
+  it("privacy: no unsigned delivery URL returns the bytes of a stored key", async () => {
+    const { store, f, assets } = setup();
+    await store.put("demo/1/0.png", bytes, "image/png");
+    const base = `https://res.cloudinary.com/${CLOUD}/image`;
+    for (const type of ["upload", "authenticated"]) {
+      for (const path of ["demo/1/0.png", "demo/1/0.png.png", "v1/demo/1/0.png.png", "s--AAAAAAAA--/v1/demo/1/0.png.png"]) {
+        const res = await f(`${base}/${type}/${path}`);
+        expect([401, 404]).toContain(res.status);
+        expect(await res.text()).not.toContain("image bytes");
+      }
+    }
+    // The control: the fake does serve a public asset to an unsigned URL, so the checks above can fail.
+    assets.set("upload/demo/1/0.png", assets.get("authenticated/demo/1/0.png")!);
+    expect(await (await f(`${base}/upload/demo/1/0.png.png`)).text()).toBe("image bytes");
+  });
+
+  it("has no presignPut, so the widget sends the images through the server", () => {
+    expect(setup().store.presignPut).toBeUndefined();
+  });
+
+  it("reads CLOUDINARY_URL, and the three names override its parts", async () => {
+    const CLOUDINARY_URL = `cloudinary://${API_KEY}:${SECRET}@${CLOUD}`;
+    const fake = fakeCloudinary();
+    const make = (more: object) => blobStore({ STORAGE: " Cloudinary ", CLOUDINARY_URL, ...more }, { fetch: fake.f })!;
+    await make({}).put("a/1/0.png", bytes, "image/png");
+    expect(await text(await make({}).get("a/1/0.png"))).toBe("image bytes");
+    await expect(make({ CLOUDINARY_API_SECRET: "wrong" }).put("k.png", bytes, "image/png")).rejects.toThrow("401");
+    await expect(make({ CLOUDINARY_API_KEY: "wrong" }).put("k.png", bytes, "image/png")).rejects.toThrow("401");
+    await expect(make({ CLOUDINARY_CLOUD_NAME: "other" }).put("k.png", bytes, "image/png")).rejects.toThrow("404");
+  });
+
+  it("an incomplete configuration gives no store, and only STORAGE=cloudinary selects it", () => {
+    for (const name of ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]) expect(blobStore({ ...env, [name]: "" })).toBeNull();
+    for (const CLOUDINARY_URL of ["not a url", "https://k:s@cloud", "cloudinary://key@cloud", "cloudinary://k:%@cloud"]) {
+      expect(blobStore({ STORAGE: "cloudinary", CLOUDINARY_URL })).toBeNull();
+    }
+    expect(blobStore({ ...env, CLOUDINARY_CLOUD_NAME: "a/b" })).toBeNull();
+    expect(blobStore({ ...env, STORAGE: "" })).toBeNull();
+    expect(blobStore({ ...env, STORAGE: "s3" })).toBeNull();
   });
 });
