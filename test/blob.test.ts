@@ -314,6 +314,19 @@ describe("cloudinaryStore", () => {
     await expect(store.get("k.png")).rejects.toThrow("cloudinary get failed: 500");
   });
 
+  // A signature covers the raw key, the URL carries it encoded. A key needing encoding would make the two
+  // disagree and every read would 404 with no sign of why, so put and get refuse it instead.
+  it("a key that signing cannot carry is refused, not silently broken", async () => {
+    const { store, assets } = setup();
+    for (const key of ["a b/0.png", "a?b/0.png", "a#b/0.png", "sl ug/1/0.png"]) {
+      await expect(store.put(key, bytes, "image/png")).rejects.toThrow("signing cannot carry");
+      await expect(store.get(key)).rejects.toThrow("signing cannot carry");
+    }
+    expect(assets.size).toBe(0); // it refused before it called Cloudinary
+    await store.put("slug/1/0.png", bytes, "image/png");
+    expect([...assets.keys()]).toEqual(["authenticated/slug/1/0.png"]);
+  });
+
   it("delete removes several keys, in calls of at most 100 ids, and a missing key is fine", async () => {
     const { store, assets, f } = setup();
     const keys = Array.from({ length: 230 }, (_, i) => `demo/${i}/0.png`);

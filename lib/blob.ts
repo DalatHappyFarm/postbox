@@ -209,6 +209,12 @@ export class CloudinaryError extends Error {
 // Cloudinary reads the last extension of a delivery URL as the format, so a delivery names the key and then its extension again: "a/1/0.png.png".
 const deliveryPath = (key: string) => key + (/\.[a-z0-9]+$/i.exec(key)?.[0] ?? "");
 
+// A delivery signature covers the raw path, while the URL carries it encoded. The two agree only while every
+// character survives encoding unchanged. Today's keys are `${slug}/${id}/${n}.${ext}` (lib/api.ts), which do.
+// A key that needs encoding would give a signature that does not match its URL, and every read would 404 with
+// no sign of why, so refuse it here instead.
+const SAFE_KEY = /^[\w.\-/]+$/;
+
 const sha1 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text)));
 
 // Privacy: every asset has the delivery type `authenticated`, so Cloudinary serves it only to a signed URL. We chose it over
@@ -219,18 +225,22 @@ export function cloudinaryStore(c: CloudinaryConfig, io: BlobIo = {}): BlobStore
   const api = `https://api.cloudinary.com/v1_1/${c.cloudName}`;
   return {
     async put(key, bytes, contentType) {
-      // The signed parameters, listed in the order of their names. file and api_key are never signed.
+      if (!SAFE_KEY.test(key)) throw new Error("cloudinary: the key has a character that signing cannot carry");
+      // Cloudinary signs the parameters sorted by name. We sort here, so adding one later cannot break the
+      // signature quietly. file and api_key are never signed.
       const signed = { public_id: key, timestamp: String(Math.floor((io.now ?? Date.now)() / 1000)), type: "authenticated" };
+      const pairs = Object.entries(signed).sort(([a], [b]) => (a < b ? -1 : 1));
       const form = new FormData();
-      for (const [name, value] of Object.entries(signed)) form.set(name, value);
+      for (const [name, value] of pairs) form.set(name, value);
       form.set("api_key", c.apiKey);
-      form.set("signature", hex(await sha1(Object.entries(signed).map((p) => p.join("=")).join("&") + c.apiSecret)));
+      form.set("signature", hex(await sha1(pairs.map((p) => p.join("=")).join("&") + c.apiSecret)));
       form.set("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: contentType }), "image");
       const res = await send(`${api}/image/upload`, { method: "POST", body: form });
       await res.body?.cancel();
       if (!res.ok) throw new CloudinaryError("put", res.status);
     },
     async get(key, ifNoneMatch) {
+      if (!SAFE_KEY.test(key)) throw new Error("cloudinary: the key has a character that signing cannot carry");
       const path = deliveryPath(key);
       // A delivery signature is the first 8 characters of the URL-safe base64 SHA-1 of path + secret.
       // v1 is not signed. It stops Cloudinary reading a folder name as a transformation.
