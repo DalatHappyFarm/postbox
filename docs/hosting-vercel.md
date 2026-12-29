@@ -220,6 +220,31 @@ Check that it works: open your site, send a letter with a screenshot, and look a
 You see one `POST /api/uploads`, one `PUT` to the bucket for each image, and one `POST /api/submit` with a small JSON body.
 If `GET /api/limits` says `"upload": "multipart"`, the storage is not S3 and the widget sends the images in the submit as before.
 
+## Cloudinary in place of S3
+
+You can keep the images in Cloudinary, and then you need no AWS account.
+Skip steps 2, 3 and 4, and the direct upload section.
+In step 5, set these environment variables for Production, in place of the `S3_*` names and `AWS_ROLE_ARN`:
+
+| Name | Value |
+|---|---|
+| `STORAGE` | `cloudinary` |
+| `CLOUDINARY_CLOUD_NAME` | The cloud name of your Cloudinary account |
+| `CLOUDINARY_API_KEY` | The API key |
+| `CLOUDINARY_API_SECRET` | The API secret. Mark it as sensitive |
+| `MAX_TOTAL_BYTES` | `4000000` |
+| `MAX_IMAGE_BYTES` | `4000000` |
+
+In place of the three `CLOUDINARY_*` values you can set `CLOUDINARY_URL`.
+The two limits keep a submit under the body limit of a Vercel Function, see [Limits on Vercel](#limits-on-vercel).
+The widget sends its images through the function.
+
+Deploy again after you add the variables.
+Then send a test letter with a screenshot, open it in the dashboard, and find the asset in the Cloudinary Media Library.
+If it fails, the function log shows `cloudinary put failed` or `cloudinary get failed` with the status.
+A `401` means that the key, the secret or the signature is wrong.
+See [Cloudinary](self-hosting.md#cloudinary) for how Postbox keeps the images private.
+
 ## Limits on Vercel
 
 A Vercel Function accepts a request body of 4.5 MB at most.

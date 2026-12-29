@@ -1,5 +1,7 @@
 // Where the images of a letter live. `r2Store` wraps the Cloudflare R2 binding. `s3Store` talks to any S3-compatible service
-// (AWS S3, R2 through its S3 API, MinIO, Backblaze B2) with plain fetch and the signer in lib/sigv4.ts. `blobStore` picks one from the environment.
+// (AWS S3, R2 through its S3 API, MinIO, Backblaze B2) with plain fetch and the signer in lib/sigv4.ts. `cloudinaryStore` talks to
+// Cloudinary with plain fetch and Web Crypto. `blobStore` picks one from the environment.
+import { hex } from "./secure.ts";
 import { presignUrl, signHeaders, uriEncode, type Creds } from "./sigv4.ts";
 
 export type R2 = {
@@ -30,6 +32,10 @@ export type BlobEnv = {
   S3_SECRET_ACCESS_KEY?: string;
   S3_SESSION_TOKEN?: string;
   AWS_ROLE_ARN?: string;
+  CLOUDINARY_URL?: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
 };
 export type BlobIo = {
   fetch?: typeof fetch;
@@ -188,9 +194,87 @@ function s3FromEnv(env: BlobEnv, io: BlobIo): BlobStore | null {
   return s3Store({ bucket: env.S3_BUCKET, region, endpoint, pathStyle, credentials }, io);
 }
 
-/** The store that the environment asks for, or null when it is not set up. STORAGE=r2|s3; with no STORAGE, r2 when the SHOTS binding exists, else s3. */
+export type CloudinaryConfig = { cloudName: string; apiKey: string; apiSecret: string };
+
+/** A failed call to Cloudinary. The message has the status only, never a body or a key. */
+export class CloudinaryError extends Error {
+  status: number;
+  constructor(op: string, status: number) {
+    super(`cloudinary ${op} failed: ${status}`);
+    this.status = status;
+  }
+}
+
+// Key mapping: the public_id is the whole key, extension included ("a/1/0.png"), so 0.png and 0.jpg stay two assets.
+// Cloudinary reads the last extension of a delivery URL as the format, so a delivery names the key and then its extension again: "a/1/0.png.png".
+const deliveryPath = (key: string) => key + (/\.[a-z0-9]+$/i.exec(key)?.[0] ?? "");
+
+const sha1 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text)));
+
+// Privacy: every asset has the delivery type `authenticated`, so Cloudinary serves it only to a signed URL. We chose it over
+// `access_mode=authenticated` because the type is part of each URL and each call, so put, get and delete cannot disagree silently.
+// The signed URL never leaves the server.
+export function cloudinaryStore(c: CloudinaryConfig, io: BlobIo = {}): BlobStore {
+  const send = (url: string, init: RequestInit) => (io.fetch ?? fetch)(url, init);
+  const api = `https://api.cloudinary.com/v1_1/${c.cloudName}`;
+  return {
+    async put(key, bytes, contentType) {
+      // The signed parameters, listed in the order of their names. file and api_key are never signed.
+      const signed = { public_id: key, timestamp: String(Math.floor((io.now ?? Date.now)() / 1000)), type: "authenticated" };
+      const form = new FormData();
+      for (const [name, value] of Object.entries(signed)) form.set(name, value);
+      form.set("api_key", c.apiKey);
+      form.set("signature", hex(await sha1(Object.entries(signed).map((p) => p.join("=")).join("&") + c.apiSecret)));
+      form.set("file", new Blob([bytes as Uint8Array<ArrayBuffer>], { type: contentType }), "image");
+      const res = await send(`${api}/image/upload`, { method: "POST", body: form });
+      await res.body?.cancel();
+      if (!res.ok) throw new CloudinaryError("put", res.status);
+    },
+    async get(key, ifNoneMatch) {
+      const path = deliveryPath(key);
+      // A delivery signature is the first 8 characters of the URL-safe base64 SHA-1 of path + secret.
+      // v1 is not signed. It stops Cloudinary reading a folder name as a transformation.
+      const signature = btoa(String.fromCharCode(...(await sha1(path + c.apiSecret)).slice(0, 6))).replace(/\+/g, "-").replace(/\//g, "_");
+      const url = `https://res.cloudinary.com/${c.cloudName}/image/authenticated/s--${signature}--/v1/${path.split("/").map(uriEncode).join("/")}`;
+      const res = await send(url, { headers: ifNoneMatch ? { "if-none-match": ifNoneMatch } : {} });
+      if (res.ok) return { body: res.body, etag: res.headers.get("etag"), notModified: false };
+      await res.body?.cancel();
+      if (res.status === 404) return null;
+      if (res.status === 304) return { body: null, etag: res.headers.get("etag") ?? ifNoneMatch ?? null, notModified: true };
+      throw new CloudinaryError("get", res.status);
+    },
+    // The Admin API takes at most 100 ids per call, and answers 200 for an id that does not exist. invalidate clears the CDN copies.
+    async delete(keys) {
+      const headers = { authorization: `Basic ${btoa(`${c.apiKey}:${c.apiSecret}`)}` };
+      for (let i = 0; i < keys.length; i += 100) {
+        const query = new URLSearchParams([...keys.slice(i, i + 100).map((k) => ["public_ids[]", k]), ["invalidate", "true"]]);
+        const res = await send(`${api}/resources/image/authenticated?${query}`, { method: "DELETE", headers });
+        await res.body?.cancel();
+        if (!res.ok) throw new CloudinaryError("delete", res.status);
+      }
+    },
+  };
+}
+
+/** Each CLOUDINARY_* name wins over that part of CLOUDINARY_URL (cloudinary://<api_key>:<api_secret>@<cloud_name>). */
+function cloudinaryFromEnv(env: BlobEnv, io: BlobIo): BlobStore | null {
+  let url = { cloudName: "", apiKey: "", apiSecret: "" };
+  try {
+    const u = new URL(env.CLOUDINARY_URL?.trim() ?? "");
+    if (u.protocol === "cloudinary:") url = { cloudName: u.hostname, apiKey: decodeURIComponent(u.username), apiSecret: decodeURIComponent(u.password) };
+  } catch {
+    // no URL, or a malformed one: only the three names count
+  }
+  const cloudName = env.CLOUDINARY_CLOUD_NAME?.trim() || url.cloudName;
+  const apiKey = env.CLOUDINARY_API_KEY?.trim() || url.apiKey;
+  const apiSecret = env.CLOUDINARY_API_SECRET?.trim() || url.apiSecret;
+  return /^[\w-]+$/.test(cloudName) && apiKey && apiSecret ? cloudinaryStore({ cloudName, apiKey, apiSecret }, io) : null;
+}
+
+/** The store that the environment asks for, or null when it is not set up. STORAGE=r2|s3|cloudinary; with no STORAGE, r2 when the SHOTS binding exists, else s3. */
 export function blobStore(env: BlobEnv, io: BlobIo = {}): BlobStore | null {
   const mode = (env.STORAGE ?? "").trim().toLowerCase();
   if (mode === "r2" || (mode === "" && env.SHOTS)) return env.SHOTS ? r2Store(env.SHOTS) : null;
+  if (mode === "cloudinary") return cloudinaryFromEnv(env, io);
   return mode === "s3" || mode === "" ? s3FromEnv(env, io) : null;
 }

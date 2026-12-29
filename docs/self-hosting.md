@@ -9,7 +9,7 @@ How to run your own Postbox: choose a host, set it up, configure it, deploy it f
 - Node 22.18 or newer and pnpm.
 - A host: Cloudflare Pages, Vercel, or a machine that runs Node or Docker. See [Choose a host](#choose-a-host).
 - A database: Cloudflare D1, a SQLite file, or Postgres (a free Neon project works). See [Choose a database](#choose-a-database).
-- A place for images: a Cloudflare R2 bucket, or any S3-compatible bucket. See [Choose image storage](#choose-image-storage).
+- A place for images: a Cloudflare R2 bucket, any S3-compatible bucket, or a Cloudinary account. See [Choose image storage](#choose-image-storage).
 
 The default setup uses Cloudflare Pages Functions, a D1 or Postgres database and Cloudflare R2.
 It fits in the free tiers for a small team.
@@ -156,15 +156,15 @@ Vercel has no disk that lasts, so use Postgres (Neon) there.
 Postbox stores the screenshots and photos of a letter as files.
 It writes, reads and deletes them through one small interface, so the storage is a setting.
 
-| | Cloudflare R2 binding | S3-compatible |
-|---|---|---|
-| Hosts | Cloudflare Pages only | Every host |
-| Setting | `STORAGE=r2` and the binding `SHOTS` | `STORAGE=s3` and the `S3_*` names below |
-| Credentials | None, the binding is the access | Access keys, or an IAM role through web identity |
-| Services | R2 | AWS S3, R2 (S3 API), MinIO, Backblaze B2 and other S3 services |
-| Images from the web widget | Through the function, in the submit | Straight to the bucket, see [Direct upload](#direct-upload-from-the-browser) |
+| | Cloudflare R2 binding | S3-compatible | Cloudinary |
+|---|---|---|---|
+| Hosts | Cloudflare Pages only | Every host | Every host |
+| Setting | `STORAGE=r2` and the binding `SHOTS` | `STORAGE=s3` and the `S3_*` names below | `STORAGE=cloudinary` and the `CLOUDINARY_*` names, see [Cloudinary](#cloudinary) |
+| Credentials | None, the binding is the access | Access keys, or an IAM role through web identity | API key and API secret |
+| Services | R2 | AWS S3, R2 (S3 API), MinIO, Backblaze B2 and other S3 services | Cloudinary |
+| Images from the web widget | Through the function, in the submit | Straight to the bucket, see [Direct upload](#direct-upload-from-the-browser) | Through the function, in the submit |
 
-`STORAGE` takes the value `r2` or `s3`.
+`STORAGE` takes the value `r2`, `s3` or `cloudinary`.
 If it is not set, Postbox uses R2 when the binding `SHOTS` exists, and S3 otherwise.
 Any other value turns the storage off.
 A submit that has images, and every route that reads an image, then answers `500 {"error":"misconfigured"}`.
@@ -198,6 +198,26 @@ Postbox serves every image through the API, after it checks the token of the cal
 On AWS S3, switch Block Public Access on for the bucket.
 Postbox needs three rights on the objects of the bucket only: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`.
 The lifecycle rule in [Setup](#setup) is optional with any storage: use the lifecycle tool of your service for the same safety net, set to the largest `imageRetentionDays` of your mailboxes.
+
+### Cloudinary
+
+Set `STORAGE=cloudinary` and either `CLOUDINARY_URL` or the three names.
+Postbox does not use Cloudinary unless `STORAGE` says so.
+Find the values in the Cloudinary console, under Settings, API Keys.
+
+| Name | Meaning |
+|---|---|
+| `CLOUDINARY_URL` | `cloudinary://<api_key>:<api_secret>@<cloud_name>` |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | The same three values. Each one overrides that part of `CLOUDINARY_URL` |
+
+Postbox uploads each image with the delivery type `authenticated`.
+Cloudinary then serves it only to a signed URL, which stays on the server.
+You see the assets in the Media Library, with the key of the letter as the public ID.
+Use an API key that may upload, deliver and delete assets.
+
+The web widget sends its images through the server, so the body limit of the host applies.
+Deletes use the Cloudinary Admin API, which has an hourly rate limit.
+Postbox asks Cloudinary to clear the CDN copy on each delete.
 
 ### Direct upload from the browser
 
@@ -314,6 +334,7 @@ Run that environment's migrations first.
 | `SETTINGS_KEY` | Pages secret, optional | Seals the secrets in the mailbox settings (channel tokens, webhook URLs), see [Settings](settings.md#secrets). Make it with `openssl rand -base64 32`. Without it, a mailbox cannot store a new secret. Keep a copy: after a new key, the old secrets do not open |
 | `SHOTS` | R2 binding in `wrangler.toml` | Bucket for screenshots and photos |
 | `STORAGE`, `S3_*`, `AWS_ROLE_ARN` | Secrets or variables, optional | Image storage in an S3-compatible service, see [Choose image storage](#choose-image-storage) |
+| `STORAGE`, `CLOUDINARY_URL` or `CLOUDINARY_*` | Secrets, optional | Image storage in Cloudinary, see [Cloudinary](#cloudinary) |
 | `DIRECT_UPLOAD` | Variable, optional | `off` stops direct upload from the browser, see [Direct upload](#direct-upload-from-the-browser). Any other value, or none, leaves it on when the storage is S3 |
 | `CLIENT_IP_HEADER` | Variable, optional | The header that holds the client address, see [Client address](#client-address) |
 | `SQLITE_PATH`, `PORT`, `HOST`, `PUBLIC_URL` | Environment, Node only | See [Choose a host](#choose-a-host) |
